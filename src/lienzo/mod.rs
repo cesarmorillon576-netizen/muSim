@@ -1213,7 +1213,8 @@ impl Lienzo {
                     c.tipo == Tipo::Potenciometro && local_a_mundo(v.angulo, (2.0, -2.0)).x > 0.5;
                 let cursor_arriba =
                     c.tipo == Tipo::Potenciometro && local_a_mundo(v.angulo, (2.0, -2.0)).y < -0.5;
-                let (etiqueta, alineado) = if vertical && cursor_derecha {
+                let rayos_derecha = c.tipo == Tipo::Led && local_a_mundo(v.angulo, (0.0, -1.0)).x > 0.5;
+                let (etiqueta, alineado) = if vertical && (cursor_derecha || rayos_derecha) {
                     (medio - Vec2::X * paso * 0.9, Align2::RIGHT_CENTER)
                 } else if vertical {
                     (medio + Vec2::X * paso * 0.9, Align2::LEFT_CENTER)

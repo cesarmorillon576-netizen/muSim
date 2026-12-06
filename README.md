@@ -57,17 +57,24 @@ El diseño completo está en [`docs/diseño.md`](docs/diseño.md).
 - Si sueltas una pieza sobre una patita o un cable, se conecta sola.
 - Deshacer y rehacer con animación de borrador y pluma.
 - Varias hojas. Al cambiar de hoja se pasa la página, y al reiniciar la hoja se arruga.
-- Guardar y abrir circuitos, snapshots y netlist editable a mano.
+- Cada pieza tiene su nota: valor, color del LED, modelo del diodo, potencia de la resistencia (¼ a 5 W) y voltaje máximo de los capacitores.
+- Al pasar el mouse sobre un valor de abajo, su pieza o su nodo se marca con lápiz rojo en el lienzo.
+- Snapshots: la hoja se dobla y se va al botón µ. Se puede regresar a cualquiera.
+- Guardar y abrir el cuaderno completo: todas las hojas con su dominio, la hoja actual y los snapshots.
+
+**Netlist**
+- Editable a mano. Cualquier pieza se escribe como `NOMBRE nodos valor` y aparece conectada en el lienzo, por ejemplo `LP1 n1 0 12 5` (foco), `T1 n1 0 n2 0 200:100` (transformador) o `SW1 n1 n2 cerrado`.
+- Autocompletado: tipos con el siguiente número libre, los nodos que existen en el circuito y los valores de cada tipo. Tab acepta la primera sugerencia.
 
 **Simulación**
 - Voltajes, corrientes y aviso de qué componente se quema.
-- Osciloscopio en el tiempo y en frecuencia.
-- Fusibles que se funden, focos que se queman y aviso si un instrumento está mal conectado.
+- Osciloscopio en el tiempo y en frecuencia, abajo o en una ventana flotante.
+- Fusibles que se funden, focos y capacitores que se queman, electrolíticos al revés y aviso si un instrumento está mal conectado.
 
 **Dominios**
 - Tiempo, frecuencia compleja (*s*) y fasores (*jω*).
 - Al cambiar de dominio un borrador quita los símbolos y una pluma escribe las impedancias.
-- Pestaña de fórmulas con H(s), polos, ceros y fasores.
+- Pestaña de fórmulas con H(s), polos, ceros y fasores. H(s) también sale con amplificadores operacionales ideales.
 - Cada hoja guarda su dominio. Con Ctrl+clic en varias hojas cambian juntas.
 
 **Visión**
@@ -86,6 +93,9 @@ El diseño completo está en [`docs/diseño.md`](docs/diseño.md).
 | `ajustar_pasa_bajos` y `calcular_rc_pasa_bajos` | Filtro RC a una frecuencia de corte |
 | `agregar_componente` | Agrega una pieza en paralelo a otra o entre dos nodos, y aparece conectada en el lienzo |
 | `cambiar_dominio` | Pasa el lienzo a tiempo, *s* o fasores. En fasores regresa el voltaje de cada nodo |
+| `comparar_con_snapshot` | Qué valores y piezas cambiaron, cómo cambiaron los voltajes y corrientes, y qué se quema ahora |
+
+La pestaña **Rápidas** del Taller usa estas mismas herramientas sin pasar por el modelo, así que responde al instante.
 
 **MCP**
 
@@ -99,6 +109,21 @@ Las mismas herramientas se pueden usar desde otro cliente de IA, como OpenCode o
 El servidor en vivo solo escucha en la propia computadora.
 
 Además de las herramientas de Qwen, el servidor tiene `lista_de_circuitos`, `abrir_circuito`, `escribir_netlist`, `ver_circuito` y `guardar_circuito`. En vivo, `comparar_con_snapshot` usa los snapshots de la ventana. Aparte, usa los circuitos guardados.
+
+## Estructura
+
+```
+src/
+  main.rs        arranque: ventana o servidor MCP (--mcp)
+  app/           la ventana: menú, panel de abajo, lienzo, hojas, archivos, simulación y asistentes
+  circuito/      el circuito, su netlist, ngspice y los dominios
+  lienzo/        dibujo del papel, símbolos y animaciones de hojas
+  ia/            Qwen, sus herramientas y la voz
+  mcp/           protocolo MCP y servidor HTTP local
+  vision/        foto a circuito y cámara
+vision/          scripts de Python: OpenCV y Lcapy
+docs/            diseño y guion de demostración
+```
 
 ## Tecnologías
 

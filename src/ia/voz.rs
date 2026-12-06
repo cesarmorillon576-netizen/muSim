@@ -177,7 +177,17 @@ fn entero(n: u64) -> String {
         101..=999 if n.is_multiple_of(100) => CENTENAS[(n / 100) as usize].to_string(),
         101..=999 => format!("{} {}", CENTENAS[(n / 100) as usize], entero(n % 100)),
         1000..=999_999 => {
-            let miles = if n / 1000 == 1 { "mil".to_string() } else { format!("{} mil", entero(n / 1000)) };
+            let miles = if n / 1000 == 1 {
+                "mil".to_string()
+            } else {
+                let delante = entero(n / 1000);
+                let delante = match delante.strip_suffix("uno") {
+                    Some(base) if base.ends_with("veinti") => format!("{base}ún"),
+                    Some(base) => format!("{base}un"),
+                    None => delante,
+                };
+                format!("{delante} mil")
+            };
             if n.is_multiple_of(1000) { miles } else { format!("{miles} {}", entero(n % 1000)) }
         }
         _ => n.to_string(),
@@ -185,7 +195,10 @@ fn entero(n: u64) -> String {
 }
 
 fn numero(texto: &str) -> String {
-    let Ok(x) = texto.replace(',', ".").parse::<f64>() else {
+    let partes: Vec<&str> = texto.split(',').collect();
+    let miles = partes.len() > 1 && partes[0].len() <= 3 && partes[1..].iter().all(|p| p.len() == 3 && p.chars().all(|c| c.is_ascii_digit()));
+    let limpio = if miles { texto.replace(',', "") } else { texto.replace(',', ".") };
+    let Ok(x) = limpio.parse::<f64>() else {
         return texto.to_string();
     };
     if x >= 1e6 || !x.is_finite() {
@@ -266,6 +279,7 @@ pub fn para_hablar(texto: &str, piezas: &[(String, &str)]) -> String {
     };
     let mut salida = String::new();
     let mut actual = String::new();
+    let mut previo_numero = false;
     for c in texto.chars().chain(std::iter::once(' ')) {
         if c.is_alphanumeric() || matches!(c, 'Ω' | 'µ' | 'μ' | '.' | ',') {
             actual.push(c);
@@ -273,7 +287,15 @@ pub fn para_hablar(texto: &str, piezas: &[(String, &str)]) -> String {
         }
         let limpio = actual.trim_end_matches(['.', ',']);
         let cola = &actual[limpio.len()..];
-        salida.push_str(&palabra(limpio));
+        let tras_numero = salida.trim_end().ends_with(|c: char| c.is_alphabetic()) && previo_numero;
+        if limpio == "A" && tras_numero {
+            salida.push_str("amperes");
+        } else {
+            salida.push_str(&palabra(limpio));
+        }
+        if !limpio.is_empty() {
+            previo_numero = limpio.starts_with(|c: char| c.is_ascii_digit());
+        }
         salida.push_str(cola);
         actual.clear();
         salida.push(c);
@@ -297,5 +319,9 @@ mod pruebas {
         assert_eq!(para_hablar("R2 se ajustó a 1.6206 kΩ para 15 mA.", &piezas), "resistencia dos se ajustó a uno punto sesenta y dos kiloohms para quince miliamperes.");
         assert_eq!(para_hablar("0.025 W y 1500 Ω", &piezas), "cero punto cero veinticinco watts y mil quinientos ohms");
         assert_eq!(para_hablar("A la R2 le llegan 25 V", &piezas), "A la resistencia dos le llegan veinticinco volts");
+        assert_eq!(para_hablar("1,500 Ω", &piezas), "mil quinientos ohms");
+        assert_eq!(para_hablar("pasan 0.05 A", &piezas), "pasan cero punto cero cinco amperes");
+        assert_eq!(para_hablar("21000 Ω y 101000 Ω", &piezas), "veintiún mil ohms y ciento un mil ohms");
+        assert_eq!(para_hablar("1,5 V", &piezas), "uno punto cinco volts");
     }
 }

@@ -119,6 +119,8 @@ pub struct App {
     sobre: Option<pagina::Pagina>,
     osc_ventana: bool,
     rect_taller: Option<Rect>,
+    ac_pendiente: bool,
+    clave_analisis: String,
     mu_recibe: (f64, f64),
     mcp_vivo: Option<Receiver<(String, mpsc::Sender<Option<String>>)>>,
     aviso_mcp: Option<(String, f64)>,
@@ -248,6 +250,8 @@ impl App {
             sobre: None,
             osc_ventana: false,
             rect_taller: None,
+            ac_pendiente: false,
+            clave_analisis: String::new(),
             mu_recibe: (0.0, 0.0),
             mcp_vivo: None,
             aviso_mcp: None,
@@ -592,6 +596,34 @@ mod pruebas_app {
         ] {
             assert_eq!(senal_de(linea, &c), esperado.map(|(b, n)| (b, n.to_string())), "{linea}");
         }
+    }
+
+    #[test]
+    fn el_cuaderno_completo_se_guarda_y_regresa_igual() {
+        let mut app = App::nueva();
+        app.circuito = Circuito::ejemplo_divisor();
+        app.sincronizar();
+        app.elegir_dominio(dominio::Dominio::S, 0.0);
+        app.cambiar_hoja(1);
+        app.circuito = Circuito::ejemplo_led();
+        app.sincronizar();
+        app.lienzo.frecuencia = 2500.0;
+        app.elegir_dominio(dominio::Dominio::Fasor, 0.0);
+        app.lienzo.frecuencia = 2500.0;
+        app.snapshots.push(("Snapshot 1".into(), Circuito::ejemplo_filtro()));
+        let guardado = app.cuaderno();
+        let mut otra = App::nueva();
+        otra.abrir_cuaderno(&guardado).unwrap();
+        assert_eq!(otra.hojas.len(), 2);
+        assert_eq!(otra.hoja_actual, 1);
+        assert_eq!(otra.netlist, Circuito::ejemplo_led().netlist().texto);
+        assert_eq!(otra.lienzo.dominio, dominio::Dominio::Fasor);
+        assert_eq!(otra.lienzo.frecuencia, 2500.0);
+        assert_eq!(otra.snapshots.len(), 1);
+        otra.cambiar_hoja(0);
+        assert_eq!(otra.netlist, Circuito::ejemplo_divisor().netlist().texto);
+        assert_eq!(otra.lienzo.dominio, dominio::Dominio::S);
+        assert_eq!(Circuito::de_archivo(&guardado).unwrap().netlist().texto, Circuito::ejemplo_led().netlist().texto, "el MCP abre la hoja actual");
     }
 
     #[test]

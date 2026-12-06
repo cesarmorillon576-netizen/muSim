@@ -55,6 +55,11 @@ impl App {
     }
 
     pub(super) fn analizar(&mut self) {
+        let clave = if self.simulando { format!("{}|{}|{:?}", self.netlist, self.nodo, self.circuito.cables) } else { String::new() };
+        if self.simulando && clave == self.clave_analisis {
+            return;
+        }
+        self.clave_analisis = clave;
         if !self.simulando {
             self.cables.clear();
             self.lecturas.clear();
@@ -73,8 +78,16 @@ impl App {
             }];
             return;
         }
-        self.simular();
+        self.ac_pendiente = true;
+        if self.necesita_frecuencia() {
+            self.ac_pendiente = false;
+            self.simular();
+        }
         self.medir();
+    }
+
+    pub(super) fn necesita_frecuencia(&self) -> bool {
+        !self.osc_tiempo && (self.osc_ventana || (self.ver_abajo && self.abajo == Abajo::Osciloscopio))
     }
 
     pub(super) fn simular(&mut self) {
@@ -262,13 +275,9 @@ impl App {
             voltajes.push((nombre, v));
         }
         voltajes.sort_by(|a, b| a.0.len().cmp(&b.0.len()).then(a.0.cmp(&b.0)));
-        let revisiones = spice::revisar_con(
-            &self.netlist,
-            &spice::Operacion {
-                voltajes: Vec::new(),
-                corrientes: propias.clone(),
-            },
-        );
+        let revisiones = spice::revisar(&self.netlist).unwrap_or_else(|_| {
+            spice::revisar_con(&self.netlist, &spice::Operacion { voltajes: Vec::new(), corrientes: propias.clone() })
+        });
         self.quemados = revisiones
             .iter()
             .filter(|r| r.se_quema)

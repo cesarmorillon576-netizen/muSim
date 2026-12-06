@@ -71,6 +71,10 @@ pub fn mapa(netlist: &str) -> String {
                 'D' if modelo.starts_with("DZ") => ("diodo zener", format!("{} V", modelo[2..].replace('_', ".")), None, json!({ "ánodo": n(1), "cátodo": n(2) })),
                 'Q' if modelo == "QPNP" || p.get(4).is_some_and(|m| m.eq_ignore_ascii_case("QPNP")) => ("transistor PNP", "sin valor".into(), None, json!({ "colector": n(1), "base": n(2), "emisor": n(3) })),
                 'Q' => ("transistor NPN", "sin valor".into(), None, json!({ "colector": n(1), "base": n(2), "emisor": n(3) })),
+                'B' if !l.contains("max(min(") => ("compuerta lógica", "de 5 V".into(), None, {
+                    let entradas: Vec<&str> = l.split("V(").skip(1).filter_map(|x| x.split(')').next()).collect();
+                    json!({ "salida": n(1), "entradas": entradas })
+                }),
                 'B' => ("amplificador operacional", "ideal".into(), None, {
                     let entradas: Vec<&str> = l.split("V(").skip(1).filter_map(|x| x.split(')').next()).collect();
                     json!({ "salida": n(1), "entrada +": entradas.first(), "entrada -": entradas.get(1) })

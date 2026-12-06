@@ -17,12 +17,22 @@ def netlist(componentes, simbolico):
         if c["tipo"] == "W":
             lineas.append(f"W{c['nombre']} {c['a']} {c['b']}")
             continue
+        if c["tipo"] == "E":
+            lineas.append(f"E{c['nombre']} {c['a']} {c['b']} opamp {c['c']} {c['d']} Ad")
+            continue
         lineas.append(f"{c['nombre']} {c['a']} {c['b']}{valor}")
     return "\n".join(lineas)
 
 
 def redondear(expr):
     return expr.xreplace({n: sympy.Float(n, 4) for n in expr.atoms(sympy.Number) if not n.is_Integer or abs(n) > 9999})
+
+
+def ideal(expr):
+    for simbolo in expr.free_symbols:
+        if simbolo.name == "Ad":
+            expr = sympy.limit(expr, simbolo, sympy.oo)
+    return expr
 
 
 def complejo(z):
@@ -36,8 +46,8 @@ def analizar(datos):
     entrada = (fuente["a"], fuente["b"])
     simbolica = Circuit(netlist(datos["componentes"], True)).transfer(*entrada, salida, "0")
     numerica = Circuit(netlist(datos["componentes"], False)).transfer(*entrada, salida, "0")
-    h_simbolica = sympy.simplify(sympy.cancel(simbolica.sympy))
-    h_numerica = sympy.cancel(numerica.sympy)
+    h_simbolica = sympy.simplify(sympy.cancel(ideal(simbolica.sympy)))
+    h_numerica = sympy.cancel(ideal(numerica.sympy))
     variable = next(iter(h_numerica.free_symbols), sympy.Symbol("s"))
     numerador, denominador = sympy.fraction(sympy.together(h_numerica))
     if denominador.has(variable):

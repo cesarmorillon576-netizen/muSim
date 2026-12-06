@@ -418,15 +418,16 @@ impl Circuito {
                 id: c.id,
                 pata: if c.tipo == Tipo::Tierra { 0 } else { 1 },
             });
-        let mut usadas: Vec<(usize, bool)> = Vec::new();
+        let candidatos: Vec<Extremo> = candidatos.collect();
+        let es_tierra = |e: &Extremo| self.componente(e.id).is_some_and(|c| c.tipo == Tipo::Tierra);
+        let mut respaldo: Vec<usize> = Vec::new();
         let mut elegidas = Vec::new();
         for e in candidatos {
             let r = raiz(&mut isla, grupo[&e]);
-            let es_tierra = self
-                .componente(e.id)
-                .is_some_and(|c| c.tipo == Tipo::Tierra);
-            if !usadas.iter().any(|(u, t)| *u == r && *t == es_tierra) {
-                usadas.push((r, es_tierra));
+            if es_tierra(&e) {
+                elegidas.push(e);
+            } else if !respaldo.contains(&r) {
+                respaldo.push(r);
                 elegidas.push(e);
             }
         }
@@ -522,8 +523,15 @@ impl Circuito {
                 }
             })
             .chain(self.componentes.iter().filter_map(|c| {
-                let aguanta = c.aguanta()?;
-                (c.opcion != c.tipo.opcion() && !c.opcion.is_empty()).then(|| format!("* aguanta {} {}", c.nombre, aguanta))
+                let numeros: Vec<f64> = c.valor.split_whitespace().filter_map(crate::circuito::spice::valor).collect();
+                match c.tipo {
+                    Tipo::Foco => Some(format!("* aguanta R{} {}", c.nombre, 2.0 * numeros.get(1).copied().unwrap_or(5.0))),
+                    Tipo::Fusible if !c.valor.contains("fundido") => Some(format!("* aguanta R{} {}", c.nombre, numeros.first().copied().unwrap_or(1.0))),
+                    _ => {
+                        let aguanta = c.aguanta()?;
+                        (c.opcion != c.tipo.opcion() && !c.opcion.is_empty()).then(|| format!("* aguanta {} {}", c.nombre, aguanta))
+                    }
+                }
             }))
             .collect::<Vec<_>>()
             .join("\n")
@@ -597,6 +605,16 @@ impl Circuito {
             "cables": self.cables.iter().map(|(a, b)| serde_json::json!([e(a), e(b)])).collect::<Vec<_>>(),
             "sonda": self.sonda.as_ref().map(e),
         })
+    }
+
+    pub fn de_archivo(v: &serde_json::Value) -> Result<Self, String> {
+        match v["hojas"].as_array() {
+            Some(hojas) => {
+                let k = v["actual"].as_u64().unwrap_or(0) as usize;
+                Self::de_json(&hojas.get(k).or(hojas.first()).ok_or("el cuaderno no tiene hojas")?["circuito"])
+            }
+            None => Self::de_json(v),
+        }
     }
 
     pub fn de_json(v: &serde_json::Value) -> Result<Self, String> {
@@ -1230,7 +1248,16 @@ impl Circuito {
         };
         let (c, l) = (mayor(&[Tipo::Capacitor, Tipo::Electrolitico], &primero), mayor(&[Tipo::Inductor], &primero));
         let r = mayor(&[Tipo::Resistencia, Tipo::Potenciometro], &primero).max(mayor(&[Tipo::Foco], &foco)).max(1.0);
-        let tau = (c * r).max(l / r) * 3.0;
+        let menor = self
+            .componentes
+            .iter()
+            .filter(|x| matches!(x.tipo, Tipo::Resistencia | Tipo::Potenciometro | Tipo::Foco))
+            .filter_map(|x| if x.tipo == Tipo::Foco { foco(x) } else { primero(x) })
+            .filter(|v| *v > 0.0)
+            .fold(f64::INFINITY, f64::min)
+            .min(r)
+            .max(1.0);
+        let tau = (c * r).max(l / menor) * 3.0;
         let periodo = self
             .componentes
             .iter()
@@ -2197,6 +2224,20 @@ mod transformador {
     }
 
     #[test]
+    fn el_rl_usa_la_resistencia_mas_chica() {
+        use super::*;
+        let mut c = Circuito::default();
+        let l = c.agregar(Tipo::Inductor, (0, 0), 0);
+        let r1 = c.agregar(Tipo::Resistencia, (5, 0), 0);
+        let r2 = c.agregar(Tipo::Resistencia, (10, 0), 0);
+        c.valor(l, "1");
+        c.valor(r1, "10");
+        c.valor(r2, "1meg");
+        let d = c.duracion_transitorio().unwrap();
+        assert!((d - 0.3).abs() < 1e-9, "{d}");
+    }
+
+    #[test]
     fn vueltas_primario_y_secundario() {
         use super::relacion_transformador as r;
         assert_eq!(r("200:100"), 2.0);
@@ -2306,3 +2347,29 @@ mod potencia_por_texto {
     }
 }
 
+
+#[cfg(test)]
+mod varias_tierras {
+    use super::*;
+
+    #[test]
+    fn cada_simbolo_de_tierra_es_el_mismo_nodo_0() {
+        let mut c = Circuito::default();
+        let v = c.agregar(Tipo::Fuente, (0, 0), 1);
+        let r1 = c.agregar(Tipo::Resistencia, (3, 0), 0);
+        let r2 = c.agregar(Tipo::Resistencia, (8, 0), 1);
+        let t1 = c.agregar(Tipo::Tierra, (0, 6), 1);
+        let t2 = c.agregar(Tipo::Tierra, (8, 6), 1);
+        c.valor(v, "10");
+        let e = |id, pata| Extremo { id, pata };
+        c.conectar(e(v, 0), e(r1, 0));
+        c.conectar(e(r1, 1), e(r2, 0));
+        c.conectar(e(v, 1), e(t1, 0));
+        c.conectar(e(r2, 1), e(t2, 0));
+        let red = c.netlist().texto;
+        assert!(red.lines().any(|l| l.starts_with("R2 ") && l.split_whitespace().nth(2) == Some("0")), "{red}");
+        let op = crate::circuito::spice::operacion(&red).unwrap();
+        let v2 = op.voltajes.iter().find(|(n, _)| n == "n2").map(|(_, v)| *v).unwrap();
+        assert!((v2 - 5.0).abs() < 0.01, "{v2} {red}");
+    }
+}

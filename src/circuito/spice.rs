@@ -174,7 +174,7 @@ fn ejecutar(
     reles.dedup();
     for modelo in reles {
         let v = valor(&modelo[4..].replace('_', ".")).unwrap_or(5.0).abs().max(0.1);
-        cuerpo.push_str(&format!(".model {modelo} SW(VT={} VH={} RON=50m ROFF=1G)\n", 0.7 * v, 0.1 * v));
+        cuerpo.push_str(&format!(".model {modelo} SW(VT={} VH={} RON=50m ROFF=1G)\n", 0.69 * v, 0.01 * v));
     }
     let mut zeners: Vec<&str> = lower
         .lines()
@@ -365,7 +365,22 @@ pub fn operacion(netlist: &str) -> Result<Operacion, String> {
 }
 
 pub fn revisar(netlist: &str) -> Result<Vec<Revision>, String> {
-    Ok(revisar_con(netlist, &operacion(netlist)?))
+    let rms = equivalente_rms(netlist);
+    Ok(revisar_con(&rms, &operacion(&rms)?))
+}
+
+pub fn equivalente_rms(netlist: &str) -> String {
+    netlist
+        .lines()
+        .map(|l| {
+            let Some(inicio) = l.to_ascii_uppercase().find("SIN(") else { return l.to_string() };
+            let datos: Vec<f64> = l[inicio + 4..].split(|c: char| c.is_whitespace() || c == ')').filter_map(valor).collect();
+            let (offset, amplitud) = (datos.first().copied().unwrap_or(0.0), datos.get(1).copied().unwrap_or(0.0));
+            let p: Vec<&str> = l.split_whitespace().collect();
+            format!("{} {} {} {}", p[0], p[1], p[2], offset + amplitud / std::f64::consts::SQRT_2)
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 pub fn aguante_de(netlist: &str, nombre: &str) -> Option<f64> {
@@ -408,7 +423,18 @@ pub fn revisar_con(netlist: &str, op: &Operacion) -> Vec<Revision> {
             continue;
         };
         match nombre.chars().next().map(|c| c.to_ascii_lowercase()) {
-            Some('r') if ["RSW", "RVM", "RLP", "RF", "RK", "RT"].iter().any(|x| nombre.to_ascii_uppercase().starts_with(x)) => {}
+            Some('r') if nombre.to_ascii_uppercase().starts_with("RLP") || nombre.to_ascii_uppercase().starts_with("RF") => {
+                let Some(maximo) = aguanta(nombre) else { continue };
+                let foco = nombre.to_ascii_uppercase().starts_with("RLP");
+                let medida = if foco { i * i * valor(partes[3]).unwrap_or(0.0) } else { i };
+                revisiones.push(Revision {
+                    componente: nombre[1..].to_string(),
+                    medida: if foco { format!("{medida:.2} W") } else { format!("{medida:.3} A") },
+                    limite: if foco { format!("{maximo} W") } else { format!("{maximo} A") },
+                    se_quema: medida > maximo,
+                });
+            }
+            Some('r') if ["RSW", "RVM", "RK", "RT"].iter().any(|x| nombre.to_ascii_uppercase().starts_with(x)) => {}
             Some('r') => {
                 let Some(r) = valor(partes[3]) else { continue };
                 let p = i * i * r;
@@ -577,5 +603,10 @@ mod aguante {
         assert!(se_quema("V1 n1 0 25\nR1 n1 n2 1k\nC1 n2 0 1u\n* aguanta C1 16", "C1"));
         assert!(!se_quema("V1 n1 0 20\nR1 n1 n2 1k\nCE1 n2 0 100u", "CE1"));
         assert!(se_quema("V1 n1 0 30\nR1 n1 n2 1k\nCE1 n2 0 100u", "CE1"), "25 V de fábrica");
+        assert!(se_quema("V1 n1 0 SIN(0 120 60) AC 1\nR1 n1 0 100", "R1"), "en alterna también se quema: 72 W promedio");
+        assert!(!se_quema("V1 n1 0 SIN(0 5 60) AC 1\nR1 n1 0 1k", "R1"), "12.5 mW no quema");
+        assert!(se_quema("V1 n1 0 12\nRF1 n1 n2 50m\nR1 n2 0 1\n* aguanta RF1 1", "F1"), "12 A en un fusible de 1 A");
+        assert!(se_quema("V1 n1 0 120\nRLP1 n1 0 28.8\n* aguanta RLP1 10", "LP1"), "foco de 12 V en 120 V");
+        assert!(!se_quema("V1 n1 0 12\nRLP1 n1 0 28.8\n* aguanta RLP1 10", "LP1"), "foco a su voltaje");
     }
 }

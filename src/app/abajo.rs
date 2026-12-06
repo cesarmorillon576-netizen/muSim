@@ -260,6 +260,10 @@ impl App {
     }
 
     pub(super) fn osciloscopio(&mut self, ui: &mut egui::Ui, en_ventana: bool) {
+        if self.ac_pendiente && self.simulando && !self.osc_tiempo {
+            self.ac_pendiente = false;
+            self.simular();
+        }
         ui.horizontal(|ui| {
             for (valor, texto) in [(true, "En el tiempo"), (false, "En frecuencia")] {
                 if estilo::pestana(ui, self.osc_tiempo == valor, texto).clicked() {

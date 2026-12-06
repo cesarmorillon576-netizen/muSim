@@ -77,7 +77,7 @@ impl Mesa {
                 let leido = std::fs::read_to_string(&ruta)
                     .map_err(|_| format!("no encuentro {}. Usa lista_de_circuitos", ruta.display()))?;
                 let valor: Value = serde_json::from_str(&leido).map_err(|e| e.to_string())?;
-                self.circuito = Circuito::de_json(&valor)?;
+                self.circuito = Circuito::de_archivo(&valor)?;
                 Ok(format!("Abrí {}. {}", texto("nombre"), ia::mapa(&self.circuito.netlist().texto)))
             }
             "escribir_netlist" => {
@@ -115,7 +115,7 @@ impl Mesa {
                             .filter_map(|e| {
                                 let nombre = e.path().file_stem()?.to_string_lossy().to_string();
                                 let valor: Value = serde_json::from_str(&std::fs::read_to_string(e.path()).ok()?).ok()?;
-                                Some((nombre, Circuito::de_json(&valor).ok()?.netlist().texto))
+                                Some((nombre, Circuito::de_archivo(&valor).ok()?.netlist().texto))
                             })
                             .collect()
                     })

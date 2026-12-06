@@ -401,6 +401,7 @@ pub fn evitar_que_se_queme(netlist: &str, cambiar: &str, proteger: &str) -> Resu
     let objetivo = match (linea[0].chars().next().map(|c| c.to_ascii_uppercase()), linea[3].to_ascii_uppercase()) {
         (Some('D'), m) if m.starts_with("LED") => spice::LIMITE_LED * 0.75,
         (Some('D'), m) if m == "DIODO" => spice::LIMITE_DIODO * 0.75,
+        (Some('D'), m) if m == "DIODO_1N4007" => spice::LIMITE_1N4007 * 0.75,
         (Some('R'), _) => {
             let r = spice::valor(linea[3]).ok_or("la resistencia no tiene valor")?;
             (spice::aguante_de(netlist, linea[0]).unwrap_or(spice::LIMITE_RESISTENCIA) * 0.75 / r).sqrt()
@@ -645,8 +646,7 @@ pub(super) fn cambiar_dominio(netlist: &str, args: &Value) -> Result<(String, f6
     let texto = match d {
         "fasores" => {
             let usada = if f > 0.0 { f } else { 1000.0 };
-            let lista = crate::circuito::Circuito::de_netlist(netlist)
-                .and_then(|c| crate::circuito::dominio::fasores(&c, usada))
+            let lista = crate::circuito::dominio::fasores_de_texto(netlist, usada)
                 .map(|v| v.iter().map(|(n, m, g)| format!("V({n}) = {}", crate::circuito::dominio::polar(*m, *g))).collect::<Vec<_>>().join(", "))
                 .unwrap_or_default();
             format!("el lienzo ya está en fasores a {}Hz. {lista}", formato(usada))

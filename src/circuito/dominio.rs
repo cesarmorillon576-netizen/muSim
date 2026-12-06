@@ -165,11 +165,9 @@ pub fn frecuencia_sugerida(circuito: &Circuito) -> f64 {
         .unwrap_or(1000.0)
 }
 
-fn netlist_fasorial(circuito: &Circuito) -> String {
-    let con_senoidal = hay_senoidal(circuito);
-    circuito
-        .netlist()
-        .texto
+fn netlist_fasorial(texto: &str) -> String {
+    let con_senoidal = texto.contains("SIN(");
+    texto
         .lines()
         .map(|l| {
             let p: Vec<&str> = l.split_whitespace().collect();
@@ -188,15 +186,19 @@ fn netlist_fasorial(circuito: &Circuito) -> String {
 }
 
 pub fn fasores(circuito: &Circuito, f: f64) -> Result<Vec<(String, f64, f64)>, String> {
-    let mut nodos: Vec<String> = circuito
-        .netlist()
-        .nodos
-        .into_values()
-        .filter(|n| n != "0")
+    fasores_de_texto(&circuito.netlist().texto, f)
+}
+
+pub fn fasores_de_texto(texto: &str, f: f64) -> Result<Vec<(String, f64, f64)>, String> {
+    let es_nodo = |t: &&str| t.len() > 1 && t.starts_with('n') && t[1..].chars().all(|c| c.is_ascii_digit());
+    let mut nodos: Vec<String> = texto
+        .lines()
+        .filter(|l| !l.starts_with(['*', '.']))
+        .flat_map(|l| l.split_whitespace().skip(1).take(4).filter(es_nodo).map(String::from).collect::<Vec<_>>())
         .collect();
     nodos.sort_by_key(|n| (n.len(), n.clone()));
     nodos.dedup();
-    spice::fasores(&netlist_fasorial(circuito), f, &nodos)
+    spice::fasores(&netlist_fasorial(texto), f, &nodos)
 }
 
 pub fn transferencia(circuito: &Circuito, salida: &str) -> Result<Transferencia, String> {
@@ -215,6 +217,13 @@ pub fn transferencia(circuito: &Circuito, salida: &str) -> Result<Transferencia,
         if grande.starts_with("RVM") {
             continue;
         }
+        if grande.starts_with('B') && l.contains("max(min(") {
+            let entradas: Vec<&str> = l.split("V(").skip(1).filter_map(|x| x.split(')').next()).collect();
+            if let [mas, menos, ..] = entradas[..] {
+                componentes.push(json!({ "nombre": nombre, "tipo": "E", "a": p[1], "b": "0", "c": mas, "d": menos, "valor": 0.0, "simbolico": true }));
+                continue;
+            }
+        }
         let tipo = match grande.chars().next() {
             Some('V') if grande.starts_with("VAM") => "W",
             Some('K') => "K",
@@ -224,7 +233,8 @@ pub fn transferencia(circuito: &Circuito, salida: &str) -> Result<Transferencia,
             Some('L') => "L",
             _ => {
                 return Err(format!(
-                    "{nombre} no es lineal, y H(s) solo sale con resistencias, capacitores, bobinas y fuentes"
+                    "{} no es lineal, y H(s) solo sale con resistencias, capacitores, bobinas, fuentes y amplificadores operacionales",
+                    nombre.strip_prefix('B').unwrap_or(nombre)
                 ));
             }
         };
@@ -405,5 +415,18 @@ mod tests {
         assert!(transferencia(&c, "n2").unwrap_err().contains("no es lineal"));
         let (c, _) = serie(&[(Tipo::Fuente, "5"), (Tipo::Resistencia, "1k")]);
         assert!(transferencia(&c, "").unwrap_err().contains("sonda"));
+    }
+}
+
+#[cfg(test)]
+mod amplificador {
+    use super::*;
+
+    #[test]
+    fn el_no_inversor_da_uno_mas_r1_entre_r2() {
+        let h = transferencia(&Circuito::ejemplo_amplificador(), &Circuito::ejemplo_amplificador().nodo_sonda().unwrap()).unwrap();
+        let g = h.ganancia_dc.unwrap();
+        assert!((g - 11.0).abs() < 1e-6, "{g} {}", h.h_numerica);
+        assert!(h.polos.is_empty());
     }
 }

@@ -31,11 +31,11 @@ impl App {
                         self.sincronizar();
                         ui.close_menu();
                     }
-                    if ui.button("Guardar circuito…").clicked() {
+                    if ui.button("Guardar cuaderno…").clicked() {
                         self.guardando = Some(String::new());
                         ui.close_menu();
                     }
-                    ui.menu_button("Abrir circuito", |ui| {
+                    ui.menu_button("Abrir", |ui| {
                         let lista = Self::guardados();
                         if lista.is_empty() {
                             ui.label(egui::RichText::new("Todavía no guardas ninguno").color(estilo::TINTA_SUAVE));

@@ -11,31 +11,82 @@ impl App {
             .chars()
             .map(|c| if c.is_alphanumeric() || " -_".contains(c) { c } else { '_' })
             .collect();
-        let limpio = if limpio.is_empty() { format!("circuito {}", reporte::marca_de_tiempo()) } else { limpio };
+        let limpio = if limpio.is_empty() { format!("cuaderno {}", reporte::marca_de_tiempo()) } else { limpio };
         let carpeta = Self::carpeta_circuitos();
         let ruta = carpeta.join(format!("{limpio}.json"));
         let resultado = std::fs::create_dir_all(&carpeta)
-            .and_then(|_| std::fs::write(&ruta, serde_json::to_string_pretty(&self.circuito.a_json()).unwrap_or_default()));
+            .and_then(|_| std::fs::write(&ruta, serde_json::to_string_pretty(&self.cuaderno()).unwrap_or_default()));
         let aviso = match resultado {
-            Ok(()) => format!("💾 Guardé «{limpio}» en {}", ruta.display()),
-            Err(e) => format!("No pude guardar el circuito: {e}"),
+            Ok(()) => format!("💾 Guardé el cuaderno «{limpio}» con {} hojas en {}", self.hojas.len(), ruta.display()),
+            Err(e) => format!("No pude guardar: {e}"),
         };
         self.chat.push((false, aviso, Vec::new()));
+    }
+
+    pub(super) fn cuaderno(&self) -> serde_json::Value {
+        let hojas: Vec<serde_json::Value> = (0..self.hojas.len())
+            .map(|k| {
+                let (circuito, d, f) = if k == self.hoja_actual {
+                    (&self.circuito, self.lienzo.dominio, self.lienzo.frecuencia)
+                } else {
+                    (&self.hojas[k].circuito, self.hojas[k].dominio, self.hojas[k].frecuencia)
+                };
+                serde_json::json!({ "circuito": circuito.a_json(), "dominio": nombre_dominio(d), "frecuencia": f })
+            })
+            .collect();
+        let snapshots: Vec<serde_json::Value> = self.snapshots.iter().map(|(n, c)| serde_json::json!({ "nombre": n, "circuito": c.a_json() })).collect();
+        serde_json::json!({ "cuaderno": 2, "actual": self.hoja_actual, "hojas": hojas, "snapshots": snapshots, "espiral_derecha": self.lienzo.espiral_derecha })
     }
 
     pub(super) fn abrir_circuito(&mut self, ruta: &std::path::Path) {
         let leido = std::fs::read_to_string(ruta)
             .map_err(|e| e.to_string())
-            .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).map_err(|e| e.to_string()))
-            .and_then(|v| Circuito::de_json(&v));
-        match leido {
-            Ok(c) => {
-                self.circuito = c;
-                self.lienzo.reiniciar();
-                self.sincronizar();
-            }
-            Err(e) => self.chat.push((false, format!("No pude abrir el circuito: {e}"), Vec::new())),
+            .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).map_err(|e| e.to_string()));
+        let resultado = leido.and_then(|v| if v["hojas"].is_array() { self.abrir_cuaderno(&v) } else { Circuito::de_json(&v).map(|c| self.poner_circuito(c)) });
+        if let Err(e) = resultado {
+            self.chat.push((false, format!("No pude abrirlo: {e}"), Vec::new()));
         }
+    }
+
+    fn poner_circuito(&mut self, c: Circuito) {
+        self.circuito = c;
+        self.lienzo.reiniciar();
+        self.sincronizar();
+    }
+
+    pub(super) fn abrir_cuaderno(&mut self, v: &serde_json::Value) -> Result<(), String> {
+        let mut hojas = Vec::new();
+        for h in v["hojas"].as_array().into_iter().flatten() {
+            hojas.push(Hoja {
+                circuito: Circuito::de_json(&h["circuito"])?,
+                historial: Vec::new(),
+                futuro: Vec::new(),
+                dominio: dominio_de_nombre(h["dominio"].as_str().unwrap_or("tiempo")),
+                frecuencia: h["frecuencia"].as_f64().unwrap_or(0.0),
+            });
+        }
+        if hojas.is_empty() {
+            return Err("el cuaderno no tiene hojas".into());
+        }
+        let mut snapshots = Vec::new();
+        for s in v["snapshots"].as_array().into_iter().flatten() {
+            snapshots.push((s["nombre"].as_str().unwrap_or("Snapshot").to_string(), Circuito::de_json(&s["circuito"])?));
+        }
+        let actual = (v["actual"].as_u64().unwrap_or(0) as usize).min(hojas.len() - 1);
+        let hoja = std::mem::take(&mut hojas[actual]);
+        self.hojas = hojas;
+        self.hoja_actual = actual;
+        self.hojas_marcadas.clear();
+        self.fotos.clear();
+        self.snapshots = snapshots;
+        self.lienzo.espiral_derecha = v["espiral_derecha"].as_bool().unwrap_or(self.lienzo.espiral_derecha);
+        self.historial.clear();
+        self.futuro.clear();
+        self.cargar_dominio(hoja.dominio, hoja.frecuencia);
+        self.restaurando = true;
+        self.poner_circuito(hoja.circuito);
+        self.restaurando = false;
+        Ok(())
     }
 
     pub(super) fn guardados() -> Vec<std::path::PathBuf> {
@@ -102,5 +153,21 @@ impl App {
             Some(false) => self.guardando = None,
             None => {}
         }
+    }
+}
+
+fn nombre_dominio(d: dominio::Dominio) -> &'static str {
+    match d {
+        dominio::Dominio::Tiempo => "tiempo",
+        dominio::Dominio::S => "s",
+        dominio::Dominio::Fasor => "fasores",
+    }
+}
+
+fn dominio_de_nombre(n: &str) -> dominio::Dominio {
+    match n {
+        "s" => dominio::Dominio::S,
+        "fasores" => dominio::Dominio::Fasor,
+        _ => dominio::Dominio::Tiempo,
     }
 }
