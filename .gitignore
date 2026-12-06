@@ -1,1 +1,3 @@
 /target
+/vision/.venv
+__pycache__/

@@ -1,0 +1,1 @@
+{"nodos":5,"componentes":[{"tipo":"resistencia","a":1,"b":2,"pa":[530,150],"pb":[531,236]},{"tipo":"resistencia","a":1,"b":4,"pa":[296,324],"pb":[401,325]},{"tipo":"transistor","a":4,"b":2,"c":3,"pa":[491,325],"pb":[529,285],"pc":[530,365]},{"tipo":"fuente","a":1,"b":3,"pa":[164,269],"pb":[164,279]}],"ancho":928,"alto":597}

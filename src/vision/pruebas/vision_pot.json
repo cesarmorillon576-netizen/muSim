@@ -1,0 +1,1 @@
+{"nodos":3,"componentes":[{"tipo":"potenciometro","a":1,"b":2,"c":3,"pa":[530,230],"pb":[531,367],"pc":[501,298]},{"tipo":"resistencia","a":2,"b":3,"pa":[398,415],"pb":[397,329]},{"tipo":"fuente","a":1,"b":2,"pa":[198,269],"pb":[197,279]}],"ancho":928,"alto":597}

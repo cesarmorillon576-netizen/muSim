@@ -1,0 +1,158 @@
+# µSim
+
+Simulador de circuitos con estilo de cuaderno y un asistente de IA que corre en la computadora, sin internet y sin tarjeta gráfica.
+
+Le tomas foto a un circuito dibujado a mano, µSim lo pasa al lienzo, lo simula con ngspice y le puedes pedir cosas en palabras:
+
+- "¿Este LED se quema?"
+- "Que por D1 pasen 15 mA"
+- "Agrega un LED verde en paralelo a R2"
+- "Hazlo pasa bajos con corte en 500 Hz"
+
+## El problema
+
+Cuando estás aprendiendo electrónica dibujas un circuito en el cuaderno y no sabes si va a funcionar. Para eso existen los simuladores, pero hay que capturar el circuito pieza por pieza y aprender cómo funciona cada programa.
+
+Preguntarle a una IA tampoco basta. Un modelo pequeño se equivoca con las cuentas y aun así contesta como si estuviera seguro.
+
+## La idea
+
+Cada parte hace una sola cosa:
+
+| Parte | Qué hace | Por qué |
+|---|---|---|
+| Visión (OpenCV) | Pasa la foto a una netlist | El modelo de lenguaje nunca ve la imagen, solo un texto corto |
+| ngspice | Simula el circuito | Es el simulador estándar, no tiene caso hacer otro |
+| Herramientas en Rust | Hacen las cuentas y los cambios | Los números salen del simulador, no de la memoria del modelo |
+| Qwen (Ollama) | Entiende la petición, elige herramientas y explica | Es lo que el código solo no puede hacer |
+| Pocket TTS | Lee la respuesta en voz alta | Para usarlo sin estar viendo la pantalla |
+| Lcapy | Calcula H(s), polos y ceros | Álgebra simbólica del circuito |
+| Markdown y Mermaid | Reporte con el diagrama del circuito | Se puede leer en cualquier lado |
+
+```mermaid
+flowchart LR
+    F[Foto del circuito] --> V[Visión<br/>OpenCV]
+    V --> L[Lienzo]
+    U[Usuario] --> L
+    L --> N[Netlist]
+    N --> S[ngspice]
+    S --> G[Osciloscopio, valores<br/>y qué se quema]
+    P[Petición en palabras] --> Q[Qwen]
+    N -- mapa en JSON --> Q
+    Q -- usa --> H[Herramientas]
+    H -- netlist nueva --> L
+    Q --> E[Explicación]
+    E --> T[Voz]
+    N --> R[Reporte Markdown<br/>+ Mermaid]
+```
+
+El diseño completo está en [`docs/diseño.md`](docs/diseño.md).
+
+## Qué hace
+
+**Lienzo**
+- Piezas dibujadas a mano que se mueven como trazos de pluma.
+- Biblioteca por categorías: pasivos, fuentes, semiconductores, interruptores y protección, medición y lógica.
+- Modos de mover, seleccionar con recuadro y borrar.
+- Si sueltas una pieza sobre una patita o un cable, se conecta sola.
+- Deshacer y rehacer con animación de borrador y pluma.
+- Varias hojas. Al cambiar de hoja se pasa la página, y al reiniciar la hoja se arruga.
+- Guardar y abrir circuitos, snapshots y netlist editable a mano.
+
+**Simulación**
+- Voltajes, corrientes y aviso de qué componente se quema.
+- Osciloscopio en el tiempo y en frecuencia.
+- Fusibles que se funden, focos que se queman y aviso si un instrumento está mal conectado.
+
+**Dominios**
+- Tiempo, frecuencia compleja (*s*) y fasores (*jω*).
+- Al cambiar de dominio un borrador quita los símbolos y una pluma escribe las impedancias.
+- Pestaña de fórmulas con H(s), polos, ceros y fasores.
+- Cada hoja guarda su dominio. Con Ctrl+clic en varias hojas cambian juntas.
+
+**Visión**
+- Fuentes DC y senoidales, resistencias, capacitores, LED, diodos, zener, interruptores, potenciómetros, transistores, inductores y tierra.
+- Ignora lo que queda fuera de la hoja y corrige fotos con poca luz.
+
+**Qwen**
+
+| Herramienta | Qué hace |
+|---|---|
+| `punto_de_operacion` | Voltaje de cada nodo y corriente de cada componente |
+| `revisar_limites` | Qué se quema y por cuánto |
+| `cambiar_valor` | Cambia el valor de un componente |
+| `ajustar_valor` | Busca con el simulador el valor para que una medida llegue a un objetivo |
+| `evitar_que_se_queme` | Busca el valor que protege a otro componente |
+| `ajustar_pasa_bajos` y `calcular_rc_pasa_bajos` | Filtro RC a una frecuencia de corte |
+| `agregar_componente` | Agrega una pieza en paralelo a otra o entre dos nodos, y aparece conectada en el lienzo |
+| `cambiar_dominio` | Pasa el lienzo a tiempo, *s* o fasores. En fasores regresa el voltaje de cada nodo |
+
+**MCP**
+
+Las mismas herramientas se pueden usar desde otro cliente de IA, como OpenCode o Claude Desktop. Hay dos formas:
+
+| Forma | Cómo | Qué ve el cliente |
+|---|---|---|
+| En vivo | **Herramientas → Iniciar servidor MCP en vivo**. Abre `http://127.0.0.1:8770/mcp` y copia la configuración para `opencode.json` | El circuito que está en pantalla. Lo que cambie aparece en el lienzo con su animación |
+| Aparte | **Herramientas → Copiar configuración MCP**, o `musim --mcp` | Un circuito propio. Se pasan circuitos con **Archivo → Abrir circuito** |
+
+El servidor en vivo solo escucha en la propia computadora.
+
+Además de las herramientas de Qwen, el servidor tiene `lista_de_circuitos`, `abrir_circuito`, `escribir_netlist`, `ver_circuito` y `guardar_circuito`. En vivo, `comparar_con_snapshot` usa los snapshots de la ventana. Aparte, usa los circuitos guardados.
+
+## Tecnologías
+
+| Componente | Tecnología |
+|---|---|
+| Lenguaje | Rust |
+| Interfaz | [egui](https://github.com/emilk/egui) / eframe y egui_plot |
+| Simulación | [ngspice](https://ngspice.sourceforge.io) |
+| Modelo de lenguaje | [Ollama](https://ollama.com) con `qwen3.5:2b-q4_K_M` |
+| Visión | [OpenCV](https://opencv.org) en Python |
+| Análisis simbólico | [Lcapy](https://github.com/mph-/lcapy) |
+| Voz | Pocket TTS |
+| Letra | Patrick Hand (OFL) |
+
+## Requisitos
+
+- Linux
+- [Rust](https://rustup.rs)
+- ngspice: `sudo apt install ngspice`
+- [Ollama](https://ollama.com) y el modelo: `ollama pull qwen3.5:2b-q4_K_M`
+- Python 3 para visión y Lcapy:
+
+```sh
+python3 -m venv vision/.venv
+vision/.venv/bin/pip install -r vision/requirements.txt
+```
+
+- Pocket TTS para la voz. Por defecto se busca en `~/Proyectos/qwen-tts/env/bin/pocket-tts`. Otra ruta se indica con `MUSIM_TTS`.
+
+Si Ollama o Pocket TTS no están abiertos, µSim los abre y los cierra al terminar. El modelo se cambia con `MUSIM_MODELO`.
+
+## Uso
+
+```sh
+cargo run --release
+```
+
+1. Arrastra piezas desde la biblioteca, o abre el botón **µ** y toma una foto en **Cámara**.
+2. Une patitas para hacer cables. Clic derecho en una patita pone la sonda.
+3. Dale a **Simular**.
+4. En **Chat con Qwen** escribe lo que quieres y dale a **Pedir**.
+
+## Pruebas
+
+```sh
+cargo test                      # pruebas sin IA
+cargo test -- --ignored         # pruebas con Qwen
+vision/.venv/bin/python vision/probar.py   # fotos de prueba de visión
+```
+
+## Rendimiento
+
+En una laptop con Ryzen 3 3250U (2 núcleos, 4 hilos), 9.6 GiB de RAM y sin GPU:
+
+- La app ocupa poca memoria y casi nada de CPU cuando está quieta.
+- Una petición a Qwen que usa una o dos herramientas tarda entre uno y tres minutos, porque cada vuelta del modelo corre en el procesador.
+- La conversación se corta si el modelo repite la misma llamada, para no esperar de más.
