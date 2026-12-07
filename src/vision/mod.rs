@@ -49,8 +49,23 @@ fn punto(v: &Value) -> Option<(f32, f32)> {
 pub fn circuito_de(datos: &Value) -> Result<Circuito, String> {
     let lista = datos["componentes"].as_array().cloned().unwrap_or_default();
     let mut piezas = Vec::new();
+    let mut sondas: Vec<u64> = Vec::new();
     for c in &lista {
+        if c["tipo"] == "sonda" {
+            sondas.extend(c["a"].as_u64());
+            continue;
+        }
         let tipo = match c["tipo"].as_str() {
+            Some("and") => Tipo::And,
+            Some("nand") => Tipo::Nand,
+            Some("or") => Tipo::Or,
+            Some("not") => Tipo::Not,
+            Some("entrada") => Tipo::Logica,
+            Some("fusible") => Tipo::Fusible,
+            Some("foco") => Tipo::Foco,
+            Some("electrolitico") => Tipo::Electrolitico,
+            Some("senoidal") => Tipo::Senoidal,
+            Some("inductor") | Some("bobina") => Tipo::Inductor,
             Some("resistencia") => Tipo::Resistencia,
             Some("led") => Tipo::Led,
             Some("fuente") => Tipo::Fuente,
@@ -75,7 +90,7 @@ pub fn circuito_de(datos: &Value) -> Result<Circuito, String> {
         if tipo.patas() == 3 && tercera.is_none() {
             continue;
         }
-        piezas.push((tipo, pa, pb, a, b, tercera));
+        piezas.push((tipo, pa, pb, a, b, tercera, c["valor"].as_str().unwrap_or("").to_string()));
     }
     if piezas.is_empty() {
         return Err(
@@ -85,7 +100,8 @@ pub fn circuito_de(datos: &Value) -> Result<Circuito, String> {
     let mut largos: Vec<f32> = piezas
         .iter()
         .filter(|p| !matches!(p.0, Tipo::Fuente | Tipo::Tierra))
-        .map(|(_, pa, pb, _, _, _)| ((pb.0 - pa.0).powi(2) + (pb.1 - pa.1).powi(2)).sqrt())
+        .filter(|p| p.0.patas() == 2)
+        .map(|(_, pa, pb, _, _, _, _)| ((pb.0 - pa.0).powi(2) + (pb.1 - pa.1).powi(2)).sqrt())
         .collect();
     largos.sort_by(f32::total_cmp);
     let celda = (largos.get(largos.len() / 2).copied().unwrap_or(90.0) / 3.5).max(8.0);
@@ -101,10 +117,15 @@ pub fn circuito_de(datos: &Value) -> Result<Circuito, String> {
     };
     let celdas = |p: (f32, f32)| ((p.0 / celda).round() as i32, (p.1 / celda).round() as i32);
     let mut colocadas: Vec<(Componente, Vec<u64>)> = Vec::new();
-    for (tipo, pa, pb, a, b, tercera) in &piezas {
+    for (tipo, pa, pb, a, b, tercera, valor) in &piezas {
         let (mut pa, mut pb, mut a, mut b) = (*pa, *pb, *a, *b);
         let (pos, giro, nodos) = match (tipo, tercera) {
             (Tipo::Tierra, _) => (celdas(pa), 1, vec![a]),
+            (Tipo::Logica, _) => (celdas(pa), 0, vec![a]),
+            (Tipo::And | Tipo::Nand | Tipo::Or, Some((_, c))) => {
+                let (x, y) = celdas(pa);
+                ((x, y + 1), 0, vec![a, b, *c])
+            }
             (Tipo::Potenciometro, Some((pc, c))) => {
                 let lado = (pb.0 - pa.0) * (pc.1 - pa.1) - (pb.1 - pa.1) * (pc.0 - pa.0);
                 if lado > 0.0 {
@@ -133,7 +154,7 @@ pub fn circuito_de(datos: &Value) -> Result<Circuito, String> {
             id: 0,
             tipo: *tipo,
             nombre: String::new(),
-            valor: String::new(),
+            valor: valor.clone(),
             opcion: String::new(),
             pos,
             giro,
@@ -151,6 +172,11 @@ pub fn circuito_de(datos: &Value) -> Result<Circuito, String> {
     for (pieza, nodos) in colocadas {
         let pos = (pieza.pos.0 - minimo.0 + 4, pieza.pos.1 - minimo.1 + 3);
         let id = circuito.agregar(pieza.tipo, pos, pieza.giro);
+        if !pieza.valor.is_empty()
+            && let Some(nuevo) = circuito.componentes.iter_mut().find(|x| x.id == id)
+        {
+            nuevo.valor = pieza.valor.clone();
+        }
         for (k, n) in nodos.into_iter().enumerate() {
             patas.push((n, Extremo { id, pata: k as u8 }));
         }
@@ -167,6 +193,9 @@ pub fn circuito_de(datos: &Value) -> Result<Circuito, String> {
         for par in del_nodo.windows(2) {
             circuito.conectar(par[0], par[1]);
         }
+    }
+    if let Some(e) = sondas.iter().find_map(|n| patas.iter().find(|(k, _)| k == n).map(|(_, e)| *e)) {
+        circuito.sonda = Some(e);
     }
     Ok(circuito)
 }

@@ -32,10 +32,15 @@ impl App {
                         ui.close_menu();
                     }
                     if ui.button("Guardar cuaderno…").clicked() {
-                        self.guardando = Some(String::new());
+                        self.elegir_archivo(true);
                         ui.close_menu();
                     }
                     ui.menu_button("Abrir", |ui| {
+                        if ui.button("Buscar en otra carpeta…").clicked() {
+                            self.elegir_archivo(false);
+                            ui.close_menu();
+                        }
+                        ui.separator();
                         let lista = Self::guardados();
                         if lista.is_empty() {
                             ui.label(egui::RichText::new("Todavía no guardas ninguno").color(estilo::TINTA_SUAVE));
@@ -337,6 +342,8 @@ impl App {
                                         Pos2::new(fila.left() + 8.0 + 4.0 * encima, fila.center().y);
                                     let (base, escala) = if tipo == Tipo::Tierra {
                                         (inicio + Vec2::new(18.0, -8.0), 13.0)
+                                    } else if tipo == Tipo::Logica {
+                                        (inicio + Vec2::new(27.0, 0.0), 11.0)
                                     } else if tipo.patas() > 2 {
                                         (inicio - Vec2::new(0.0, tipo.centro().1 * 8.0), 8.0)
                                     } else {
@@ -769,6 +776,15 @@ impl App {
                                 self.capturando = Some(ui.input(|i| i.time));
                             }
                         }
+                        ui.horizontal(|ui| {
+                            ui.label(egui::RichText::new("Lo leído").size(16.0).color(estilo::TINTA_SUAVE));
+                            if estilo::pestana(ui, !self.foto_al_lado, "reemplaza la hoja").clicked() {
+                                self.foto_al_lado = false;
+                            }
+                            if estilo::pestana(ui, self.foto_al_lado, "va a un lado").clicked() {
+                                self.foto_al_lado = true;
+                            }
+                        });
                         if !self.aviso_foto.is_empty() {
                             ui.label(egui::RichText::new(&self.aviso_foto).size(16.0).color(estilo::TINTA));
                         }

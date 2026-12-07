@@ -43,8 +43,8 @@ impl App {
                     Abajo::Osciloscopio => {
                         if self.osc_ventana {
                             ui.horizontal(|ui| {
-                                ui.label(egui::RichText::new("El osciloscopio está flotando").size(18.0).color(estilo::TINTA_SUAVE));
-                                if estilo::pestana(ui, false, "regresarlo aquí").clicked() {
+                                ui.label(egui::RichText::new("El osciloscopio está en su ventana").size(18.0).color(estilo::TINTA_SUAVE));
+                                if estilo::pestana(ui, false, "traerlo aquí").clicked() {
                                     self.osc_ventana = false;
                                 }
                             });
@@ -273,22 +273,22 @@ impl App {
             ui.add_space(12.0);
             let nota = if self.osc_tiempo {
                 match &self.tran {
-                    Some(tr) if tr.sonda.is_some() => format!("V(sonda) desde que se enciende, durante {}", segundos(tr.duracion)),
-                    Some(_) => "Pon la sonda: clic derecho en una patita".into(),
-                    None if self.simulando => "Sin capacitores ni inductores: este circuito no cambia con el tiempo".into(),
-                    None => "La simulación está detenida.".into(),
+                    Some(tr) if tr.sonda.is_some() => format!("Voltaje en la sonda durante {} al encender", segundos(tr.duracion)),
+                    Some(_) => "Pon la sonda con clic derecho en una patita".into(),
+                    None if self.simulando => "Sin capacitores ni bobinas no cambia con el tiempo".into(),
+                    None => "Dale a Simular para verlo".into(),
                 }
             } else {
                 self.mensaje.clone()
             };
-            ui.label(egui::RichText::new(nota).size(17.0).color(estilo::TINTA_SUAVE));
-            if !en_ventana {
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if estilo::pestana(ui, false, "hacerlo flotante").on_hover_text("Sácalo a una ventana que puedes mover y agrandar").clicked() {
-                        self.osc_ventana = true;
-                    }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if !en_ventana && estilo::pestana(ui, false, "sacarlo a una ventana").on_hover_text("Una ventana que puedes mover y agrandar").clicked() {
+                    self.osc_ventana = true;
+                }
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.add(egui::Label::new(egui::RichText::new(nota).size(17.0).color(estilo::TINTA_SUAVE)).truncate());
                 });
-            }
+            });
         });
         let alto = (ui.available_height() - 10.0).max(80.0);
         let tiempo = self.osc_tiempo;
@@ -312,12 +312,14 @@ impl App {
                     .width(2.5)
                     .name("V(sonda)");
                     let cursor = tr.inicio.map(|i| ((ahora - i) / REPRODUCCION).min(1.0) * tr.duracion * 1e3);
+                    let (bajo, alto_v) = tr.serie.valores[k].iter().fold((0.0f64, 0.0f64), |(a, b), v| (a.min(*v), b.max(*v)));
                     Plot::new("tiempo")
                         .height(alto - 14.0)
                         .show_background(false)
                         .x_axis_label("ms")
                         .y_axis_label("V")
                         .include_y(0.0)
+                        .include_y(if alto_v - bajo < 1e-3 { 1.0 } else { 0.0 })
                         .grid_spacing(egui::Rangef::new(14.0, 160.0))
                         .allow_scroll(false)
                         .show(ui, |plot| {

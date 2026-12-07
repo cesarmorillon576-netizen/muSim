@@ -81,7 +81,8 @@ pub struct Lienzo {
     arrastre_grupo: Option<ArrastreGrupo>,
     ultimo_rect: Option<Rect>,
     vista_manual: bool,
-    medida: (Vec2, f32, bool),
+    medida: (Vec2, f32, bool, f32),
+    pub margen_derecho: f32,
     encuadrar_ya: bool,
     meta: Option<(Vec2, f32)>,
 }
@@ -371,6 +372,11 @@ impl Lienzo {
         self.aparecer_ya = true;
     }
 
+    pub fn encuadrar_todo(&mut self) {
+        self.encuadrar = true;
+        self.vista_manual = false;
+    }
+
     pub fn reiniciar(&mut self) {
         self.vistas.clear();
         self.cables_nacidos.clear();
@@ -393,17 +399,18 @@ impl Lienzo {
     }
 
     fn ajustar_vista(&mut self, rect: Rect, circuito: &Circuito, ui: &egui::Ui, encima: bool) {
-        let medida = (rect.size(), self.margen, self.espiral_derecha);
+        let medida = (rect.size(), self.margen, self.espiral_derecha, self.margen_derecho);
         if medida != self.medida {
-            let centro = |(tam, margen, derecha): (Vec2, f32, bool)| {
-                Vec2::new(margen + if derecha { 0.0 } else { 26.0 } + (tam.x - margen - 26.0) / 2.0, 56.0 + (tam.y - 120.0) / 2.0)
+            let centro = |(tam, margen, derecha, md): (Vec2, f32, bool, f32)| {
+                Vec2::new(margen + if derecha { 0.0 } else { 26.0 } + (tam.x - margen - 26.0 - md) / 2.0, 56.0 + (tam.y - 120.0) / 2.0)
             };
+            let mismo_tamano = medida.0 == self.medida.0;
             let primera = self.medida.0 == Vec2::ZERO || self.zoom <= 0.0;
             let corrimiento = centro(medida) - centro(self.medida);
             self.medida = medida;
             if primera || !self.vista_manual {
                 self.encuadrar = true;
-                self.encuadrar_ya = !primera;
+                self.encuadrar_ya = !primera && !mismo_tamano;
             } else {
                 self.origen += corrimiento;
             }
@@ -423,7 +430,7 @@ impl Lienzo {
             ) {
                 let (ancho, alto) = ((x1 - x0 + 5) as f32, (y1 - y0 + 5) as f32);
                 let (arriba, abajo, espiral) = (56.0, 64.0, 26.0);
-                let visible = Vec2::new(rect.width() - self.margen - espiral, rect.height() - arriba - abajo);
+                let visible = Vec2::new(rect.width() - self.margen - espiral - self.margen_derecho, rect.height() - arriba - abajo);
                 let zoom = ((visible.x - 40.0) / (ancho * PASO))
                     .min((visible.y - 20.0) / (alto * PASO))
                     .clamp(0.45, 1.3);
@@ -723,7 +730,7 @@ impl Lienzo {
                     let cables = std::mem::take(&mut self.grupo_cables);
                     circuito.cables.retain(|c| !cables.contains(c));
                     for id in std::mem::take(&mut self.grupo) {
-                        circuito.quitar(id);
+                        circuito.quitar_y_unir(id);
                     }
                     self.seleccion = None;
                     cambio = true;
@@ -802,10 +809,12 @@ impl Lienzo {
                 if let Some(c) = circuito
                     .componentes
                     .iter_mut()
-                    .find(|c| c.id == id && matches!(c.tipo, Tipo::Interruptor | Tipo::Fusible))
+                    .find(|c| c.id == id && matches!(c.tipo, Tipo::Interruptor | Tipo::Fusible | Tipo::Logica))
                 {
                     c.valor = match (c.tipo, c.valor.as_str()) {
                         (Tipo::Fusible, v) => v.replace("fundido", "").trim().to_string(),
+                        (Tipo::Logica, "0") => "1".into(),
+                        (Tipo::Logica, _) => "0".into(),
                         (_, "cerrado") => "abierto".into(),
                         _ => "cerrado".into(),
                     };
@@ -817,6 +826,11 @@ impl Lienzo {
                 if let Some(v) = self.vistas.get_mut(&id) {
                     v.pulso = ahora;
                 }
+            } else if let (Some(desde), Some(par), Some(m)) = (self.cable_desde.take(), cable_bajo, raton) {
+                let punto = circuito.partir_cable(par, self.rejilla(rect, m));
+                circuito.conectar(desde, punto);
+                self.cable_sel = None;
+                cambio = true;
             } else if let Some(par) = cable_bajo.filter(|_| self.modo_seleccion) {
                 if let Some(k) = self.grupo_cables.iter().position(|c| *c == par) {
                     self.grupo_cables.remove(k);
@@ -839,6 +853,17 @@ impl Lienzo {
                 self.grupo.clear();
                 self.grupo_cables.clear();
             }
+        }
+        if resp.double_clicked()
+            && !self.modo_borrar
+            && self.herramienta.is_none()
+            && self.cable_desde.is_none()
+            && let (Some(par), Some(m)) = (cable_bajo, raton)
+            && circuito.cables.contains(&par)
+        {
+            self.cable_desde = Some(circuito.partir_cable(par, self.rejilla(rect, m)));
+            self.cable_sel = None;
+            cambio = true;
         }
         if resp.secondary_clicked()
             && let Some(pata) = pata_bajo
@@ -878,12 +903,8 @@ impl Lienzo {
             && componente_bajo.is_none()
             && let (Some(par), Some(m)) = (cable_bajo.filter(|c| self.cable_sel == Some(*c)), raton)
         {
-            let id = circuito.agregar(Tipo::Nodo, self.rejilla(rect, m), 0);
-            let punto = Extremo { id, pata: 0 };
-            circuito.cables.retain(|c| *c != par);
-            circuito.conectar(par.0, punto);
-            circuito.conectar(punto, par.1);
-            self.arrastre = Some((id, (0, 0)));
+            let punto = circuito.partir_cable(par, self.rejilla(rect, m));
+            self.arrastre = Some((punto.id, (0, 0)));
             self.cable_sel = None;
             cambio = true;
         } else if resp.drag_started_by(egui::PointerButton::Primary)

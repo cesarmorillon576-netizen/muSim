@@ -113,15 +113,16 @@ pub(super) fn herramientas_base() -> Value {
             "type": "function",
             "function": {
                 "name": "agregar_componente",
-                "description": "Agrega un componente nuevo al circuito y lo conecta. Di en paralelo a qué componente va, o entre qué dos nodos del mapa.",
+                "description": "Agrega cualquier componente al circuito y lo conecta a nodos que ya existen en el mapa. Las piezas de dos patas pueden ir en paralelo a otra.",
                 "parameters": {
                     "type": "object",
                     "properties": {
-                        "tipo": { "type": "string", "enum": ["resistencia", "capacitor", "inductor", "led", "diodo", "zener", "fuente"] },
-                        "valor": { "type": "string", "description": "Valor en notación SPICE, por ejemplo 1k, 100n o 5. Para un LED, su color: rojo, verde, azul, amarillo, naranja o blanco. Para un zener, su voltaje" },
-                        "en_paralelo_a": { "type": "string", "description": "Componente al que va en paralelo, por ejemplo R3" },
-                        "nodo_a": { "type": "string", "description": "Si no va en paralelo, primer nodo. Para LED y diodos es el ánodo" },
-                        "nodo_b": { "type": "string", "description": "Si no va en paralelo, segundo nodo. Para LED y diodos es el cátodo" }
+                        "tipo": { "type": "string", "enum": ["resistencia", "capacitor", "electrolitico", "inductor", "fuente", "senoidal", "led", "diodo", "zener", "interruptor", "fusible", "foco", "amperimetro", "voltimetro", "potenciometro", "transistor_npn", "transistor_pnp", "amplificador", "and", "nand", "or", "not", "entrada_logica", "rele", "transformador"] },
+                        "valor": { "type": "string", "description": "Valor en notación SPICE, por ejemplo 1k, 100n o 5. LED: su color (rojo, verde, azul, amarillo, naranja, blanco). Zener: su voltaje. Senoidal: amplitud y frecuencia, por ejemplo 5 1k. Foco: volts y watts, por ejemplo 12 5. Fusible: amperes. Interruptor: abierto o cerrado. Transformador: vueltas, por ejemplo 200:100" },
+                        "en_paralelo_a": { "type": "string", "description": "Para piezas de dos patas: componente al que va en paralelo, por ejemplo R3" },
+                        "nodo_a": { "type": "string", "description": "Para piezas de dos patas: primer nodo. En LED y diodos es el ánodo, en fuentes el +" },
+                        "nodo_b": { "type": "string", "description": "Para piezas de dos patas: segundo nodo. En LED y diodos es el cátodo" },
+                        "nodos": { "type": "array", "items": { "type": "string" }, "description": "Todos los nodos en orden. Potenciómetro: extremo, extremo, cursor. Transistor: colector, base, emisor. Amplificador: entrada −, entrada +, salida. AND, NAND, OR: A, B, salida. NOT: entrada, salida. Entrada lógica: solo su salida, y su valor es 0 o 1. Relé: bobina +, bobina −, contacto, contacto. Transformador: primario, primario, secundario, secundario" }
                     },
                     "required": ["tipo"]
                 }
@@ -461,46 +462,87 @@ pub fn revisar_limites(netlist: &str) -> Result<String, String> {
 
 pub(super) fn agregar_componente(netlist: &str, args: &Value) -> Result<(String, String), String> {
     let texto = |k: &str| args[k].as_str().map(str::trim).filter(|x| !x.is_empty()).map(String::from).or_else(|| args[k].as_f64().map(formato));
-    let tipo = texto("tipo").unwrap_or_default().to_lowercase();
+    let tipo = texto("tipo").unwrap_or_default().to_lowercase().replace(['á', 'é', 'í', 'ó', 'ú'], "").replace(' ', "_");
     let valor = texto("valor");
-    let (a, b) = match texto("en_paralelo_a") {
-        Some(otro) => {
-            let otro = resolver(netlist, &otro);
-            netlist
-                .lines()
-                .map(|l| l.split_whitespace().collect::<Vec<_>>())
-                .find(|p| p.len() >= 3 && p[0].eq_ignore_ascii_case(&otro))
-                .map(|p| (p[1].to_string(), p[2].to_string()))
-                .ok_or(format!("no encuentro {otro} en el circuito"))?
-        }
-        None => {
-            let nodo = |k: &str| texto(k).map(|n| if n.eq_ignore_ascii_case("tierra") || n == "gnd" { "0".to_string() } else { n }).ok_or(format!("falta en_paralelo_a o {k}"));
-            (nodo("nodo_a")?, nodo("nodo_b")?)
-        }
+    let (prefijo, defecto, patas): (&str, &str, usize) = match tipo.as_str() {
+        "resistencia" => ("R", "1k", 2),
+        "capacitor" => ("C", "100n", 2),
+        "electrolitico" | "electroltico" => ("CE", "100u", 2),
+        "inductor" | "bobina" => ("L", "10m", 2),
+        "fuente" => ("V", "5", 2),
+        "senoidal" => ("V", "5 1k", 2),
+        "led" => ("D", "rojo", 2),
+        "diodo" => ("D", "1N4148", 2),
+        "zener" => ("D", "5.1", 2),
+        "interruptor" => ("SW", "cerrado", 2),
+        "fusible" => ("F", "1", 2),
+        "foco" => ("LP", "12 5", 2),
+        "amperimetro" | "ampermetro" => ("AM", "", 2),
+        "voltimetro" | "voltmetro" => ("VM", "", 2),
+        "potenciometro" | "potencimetro" => ("RV", "10k 50", 3),
+        "transistor" | "transistor_npn" | "npn" => ("Q", "QNPN", 3),
+        "transistor_pnp" | "pnp" => ("Q", "QPNP", 3),
+        "amplificador" | "amplificador_operacional" | "opamp" => ("U", "12", 3),
+        "and" => ("AND", "5", 3),
+        "nand" => ("NAND", "5", 3),
+        "or" => ("OR", "5", 3),
+        "not" => ("NOT", "5", 2),
+        "rele" | "rel" => ("K", "5", 4),
+        "transformador" => ("T", "200:100", 4),
+        "entrada_logica" | "entrada_lgica" | "entrada" => ("IN", "1", 1),
+        otro => return Err(format!("no sé agregar «{otro}»")),
     };
-    let existe = |n: &str| netlist.lines().any(|l| l.split_whitespace().skip(1).take(2).any(|x| x == n));
-    if !existe(&a) || !existe(&b) {
-        return Err(format!("los nodos {a} y {b} tienen que existir en el mapa"));
+    let tierra = |n: String| if n.eq_ignore_ascii_case("tierra") || n.eq_ignore_ascii_case("gnd") { "0".to_string() } else { n };
+    let nodos: Vec<String> = if let Some(lista) = args["nodos"].as_array() {
+        lista.iter().filter_map(|n| n.as_str().map(|x| tierra(x.trim().to_string()))).collect()
+    } else if let Some(otro) = texto("en_paralelo_a") {
+        let otro = resolver(netlist, &otro);
+        netlist
+            .lines()
+            .map(|l| l.split_whitespace().collect::<Vec<_>>())
+            .find(|p| p.len() >= 3 && p[0].eq_ignore_ascii_case(&otro))
+            .map(|p| vec![p[1].to_string(), p[2].to_string()])
+            .ok_or(format!("no encuentro {otro} en el circuito"))?
+    } else {
+        let nodo = |k: &str| texto(k).map(tierra).ok_or(format!("falta en_paralelo_a, nodos o {k}"));
+        if patas == 1 { vec![nodo("nodo_a")?] } else { vec![nodo("nodo_a")?, nodo("nodo_b")?] }
+    };
+    if nodos.len() != patas {
+        return Err(format!("{tipo} lleva {patas} nodos en la lista nodos"));
     }
-    let (letra, modelo) = match tipo.as_str() {
-        "resistencia" => ("R", valor.clone().unwrap_or("1k".into())),
-        "capacitor" => ("C", valor.clone().unwrap_or("100n".into())),
-        "inductor" => ("L", valor.clone().unwrap_or("10m".into())),
-        "fuente" => ("V", valor.clone().unwrap_or("5".into())),
-        "diodo" => ("D", "DIODO".into()),
-        "zener" => ("D", format!("DZ{}", valor.clone().unwrap_or("5.1".into()).trim_end_matches(['V', 'v']).replace('.', "_"))),
-        "led" => {
-            let color = valor.clone().map(|c| c.to_lowercase()).filter(|c| crate::circuito::COLORES_LED.iter().any(|(n, ..)| n == c)).unwrap_or("rojo".into());
-            ("D", format!("LED_{}", color.to_uppercase()))
+    let existe = |n: &str| n == "0" || netlist.lines().any(|l| l.split_whitespace().skip(1).take(4).any(|x| x == n));
+    if let Some(falta) = nodos.iter().find(|n| !existe(n)) {
+        return Err(format!("el nodo {falta} tiene que existir en el mapa"));
+    }
+    let valor = valor.unwrap_or_else(|| defecto.to_string());
+    let valor = match tipo.as_str() {
+        "led" => format!("LED_{}", valor.to_uppercase()),
+        "diodo" => if valor.contains("4007") { "DIODO_1N4007".into() } else { "DIODO".into() },
+        "zener" => format!("DZ{}", valor.trim_end_matches(['V', 'v']).replace('.', "_")),
+        "senoidal" => {
+            let mut p = valor.split_whitespace();
+            format!("SIN(0 {} {})", p.next().unwrap_or("5"), p.next().unwrap_or("1k"))
         }
-        otro => return Err(format!("no sé agregar «{otro}». Puedo resistencia, capacitor, inductor, led, diodo, zener o fuente")),
+        _ => valor,
     };
-    let usado = |n: &str| netlist.lines().any(|l| l.split_whitespace().next().is_some_and(|x| x.eq_ignore_ascii_case(n)));
-    let nombre = (1..).map(|k| format!("{letra}{k}")).find(|n| !usado(n)).unwrap_or_default();
-    let linea = format!("{nombre} {a} {b} {modelo}");
-    let nueva = format!("{}\n{linea}\n", netlist.trim_end());
-    let que = if tipo == "led" { "LED".to_string() } else { tipo };
-    Ok((nueva, format!("agregué {nombre} ({que}) entre {a} y {b}")))
+    let nombres: Vec<String> = netlist
+        .lines()
+        .filter_map(|l| l.strip_prefix("* pieza ").or(Some(l)))
+        .filter_map(|l| l.split_whitespace().next())
+        .map(str::to_uppercase)
+        .collect();
+    let usado = |n: &str| {
+        nombres.iter().any(|t| {
+            let sin_letra = t.trim_start_matches(['R', 'B', 'V', 'S', 'K', 'L']);
+            [t.as_str(), sin_letra].iter().any(|x| x.strip_prefix(n).is_some_and(|resto| matches!(resto, "" | "A" | "B" | "P" | "S")))
+        })
+    };
+    let nombre = (1..).map(|k| format!("{prefijo}{k}")).find(|n| !usado(n)).unwrap_or_default();
+    let amable = format!("{nombre} {} {valor}", nodos.join(" ")).trim().to_string();
+    let spice = crate::circuito::Circuito::spice_de_pieza(&amable)?;
+    let nueva = format!("{}\n{spice}\n* pieza {amable}\n", netlist.trim_end());
+    let que = if tipo == "led" { "LED".to_string() } else { tipo.replace('_', " ") };
+    Ok((nueva, format!("agregué {nombre} ({que}) entre {}", nodos.join(", "))))
 }
 
 pub fn usar_herramienta(actual: &mut String, dominio: &mut Option<(String, f64)>, snapshots: &[(String, String)], nombre: &str, args: &Value) -> String {

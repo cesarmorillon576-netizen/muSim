@@ -89,7 +89,7 @@ sequenceDiagram
 | `evitar_que_se_queme(cambiar, proteger)` | Igual que el anterior, con el límite de la pieza que se protege |
 | `ajustar_pasa_bajos(frecuencia_hz)` | R = 1 / (2π f C) con el capacitor del circuito, y lo aplica |
 | `calcular_rc_pasa_bajos(frecuencia_hz)` | La misma cuenta sin aplicarla |
-| `agregar_componente(tipo, valor, en_paralelo_a o nodos)` | Agrega resistencia, capacitor, inductor, LED, diodo, zener o fuente |
+| `agregar_componente(tipo, valor, en_paralelo_a o nodos)` | Agrega cualquiera de los 24 tipos de pieza. El resultado trae las líneas de SPICE para simular y un comentario `* pieza T1 n1 0 n2 0 200:100` para que la ventana dibuje la pieza correcta |
 | `cambiar_dominio(dominio, frecuencia_hz)` | Cambia el lienzo a tiempo, *s* o fasores, con la misma animación que los botones |
 | `comparar_con_snapshot(snapshot)` | Diferencias de valores, piezas, voltajes, corrientes y piezas quemadas contra un snapshot. En el MCP compara contra los circuitos guardados |
 
@@ -127,6 +127,7 @@ flowchart LR
 
 - Primero se busca la hoja y se ignora lo de afuera, como la mesa o el teclado.
 - La luz solo se corrige si la foto está oscura, para no dañar fotos buenas.
+- Las compuertas y los cuadritos 0/1 se reconocen antes que los cables por la forma de su hueco interior: un triángulo con bolita es NOT, una D convexa es AND (NAND con bolita), un escudo cóncavo con punta es OR y un rectángulo con un dígito adentro es una entrada lógica. Después se borran de la tinta para que sus lados rectos no se confundan con cables. El dígito se lee por su centro: el 0 lo tiene vacío y el 1 no.
 - Los símbolos con círculo (fuentes senoidales, transistores) se reconocen y se quitan antes de buscar cables, para que no unan nodos que no van juntos.
 - Las placas de baterías y capacitores se distinguen por su largo y separación.
 - Leer valores escritos a mano no es confiable. La foto da la forma del circuito y los valores se ponen haciendo clic en cada pieza.
@@ -170,6 +171,5 @@ Guardar escribe el cuaderno completo en `~/Documentos/µSim/circuitos/`: todas l
 ## Pendientes
 
 - Agregar piezas en serie desde Qwen.
-- Que `agregar_componente` de Qwen acepte todos los tipos, como ya lo hace el editor de texto.
 - Correr ngspice en otro hilo para que circuitos grandes no detengan la ventana un instante.
 - Reconocer en fotos las piezas nuevas: instrumentos, foco, fusible, compuertas, relé y transformador.

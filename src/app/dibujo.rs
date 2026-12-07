@@ -37,6 +37,8 @@ impl App {
             },
         };
         self.lienzo.margen = if self.ver_izquierda { self.ancho_biblioteca + 18.0 } else { 0.0 };
+        let tapado = self.rect_taller.map_or(0.0, |t| (rect.right() - t.left() + 10.0).max(0.0).round());
+        self.lienzo.margen_derecho = if rect.width() - self.lienzo.margen - tapado > 320.0 { tapado } else { 0.0 };
         if self.lienzo.mostrar(ui, &mut self.circuito, &electrico) {
             self.sincronizar();
         }
@@ -167,13 +169,14 @@ impl App {
                                 Tipo::Rele => ("V", ""),
                                 Tipo::Transformador => ("vueltas", "primario : secundario"),
                                 Tipo::Interruptor => ("", "clic para abrir o cerrar"),
+                                Tipo::Logica => ("", "clic para cambiar entre 0 V y 5 V"),
                                 Tipo::Amperimetro => ("", "va en serie"),
                                 Tipo::Voltimetro => ("", "va en paralelo"),
                                 _ => ("", ""),
                             };
                             let editable = !matches!(
                                 c.tipo,
-                                Tipo::Led | Tipo::Diodo | Tipo::Interruptor | Tipo::Transistor | Tipo::Pnp
+                                Tipo::Led | Tipo::Diodo | Tipo::Interruptor | Tipo::Logica | Tipo::Transistor | Tipo::Pnp
                                     | Tipo::Amperimetro | Tipo::Voltimetro | Tipo::And | Tipo::Nand | Tipo::Or | Tipo::Not
                             );
                             ui.horizontal(|ui| {
@@ -186,6 +189,13 @@ impl App {
                                     );
                                     ui.label(egui::RichText::new(unidad).font(estilo::mano(17.0)).color(estilo::TINTA_SUAVE));
                                     cambio |= campo.lost_focus();
+                                }
+                                if c.tipo == Tipo::Logica {
+                                    let texto = if c.valor == "0" { "poner en 1" } else { "poner en 0" };
+                                    if estilo::pestana(ui, false, texto).clicked() {
+                                        c.valor = if c.valor == "0" { "1" } else { "0" }.into();
+                                        cambio = true;
+                                    }
                                 }
                                 if c.tipo == Tipo::Interruptor {
                                     let texto = if c.valor == "cerrado" { "abrir" } else { "cerrar" };
@@ -229,7 +239,11 @@ impl App {
         }
 
         self.zona_lienzo = rect;
-        let derecha_libre = self.rect_taller.map_or(rect.right(), |r| r.left().min(rect.right()) - 10.0);
+        let derecha_libre = ui.ctx().animate_value_with_time(
+            egui::Id::new("derecha_libre"),
+            self.rect_taller.map_or(rect.right(), |r| r.left().min(rect.right()) - 10.0),
+            0.35,
+        );
         let centro_visible = (rect.left() + corrido_visible + derecha_libre) / 2.0;
         self.flotantes = vec![
             Rect::from_min_size(Pos2::new(rect.left() + 26.0 + corrido_visible, rect.center().y - 28.0), Vec2::new(42.0, 64.0)),
@@ -237,7 +251,7 @@ impl App {
             Rect::from_min_size(Pos2::new(centro_visible - (self.hojas.len() + 1) as f32 * 25.0 - 8.0, rect.bottom() - 64.0), Vec2::new((self.hojas.len() + 1) as f32 * 52.0 + 16.0, 52.0)),
             Rect::from_center_size(Pos2::new(rect.center().x, rect.bottom() - 12.0), Vec2::new(56.0, 26.0)),
             Rect::from_min_max(rect.right_bottom() - Vec2::new(440.0, 96.0), rect.right_bottom()),
-            Rect::from_min_size(rect.left_top() + Vec2::new(corrido_visible, 0.0), Vec2::new(240.0, 74.0)),
+            Rect::from_min_size(rect.left_top() + Vec2::new(corrido_visible, 0.0), Vec2::new(262.0, 80.0)),
         ];
         let abierto = self.ver_izquierda;
         let mut plegar = false;

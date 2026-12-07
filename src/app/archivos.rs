@@ -12,15 +12,71 @@ impl App {
             .map(|c| if c.is_alphanumeric() || " -_".contains(c) { c } else { '_' })
             .collect();
         let limpio = if limpio.is_empty() { format!("cuaderno {}", reporte::marca_de_tiempo()) } else { limpio };
-        let carpeta = Self::carpeta_circuitos();
-        let ruta = carpeta.join(format!("{limpio}.json"));
-        let resultado = std::fs::create_dir_all(&carpeta)
+        self.guardar_en(Self::carpeta_circuitos().join(format!("{limpio}.json")));
+    }
+
+    fn guardar_en(&mut self, ruta: std::path::PathBuf) {
+        let ruta = if ruta.extension().is_some_and(|x| x == "json") { ruta } else { ruta.with_extension("json") };
+        let resultado = ruta
+            .parent()
+            .map_or(Ok(()), std::fs::create_dir_all)
             .and_then(|_| std::fs::write(&ruta, serde_json::to_string_pretty(&self.cuaderno()).unwrap_or_default()));
+        let nombre = ruta.file_stem().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
         let aviso = match resultado {
-            Ok(()) => format!("💾 Guardé el cuaderno «{limpio}» con {} hojas en {}", self.hojas.len(), ruta.display()),
+            Ok(()) => format!("💾 Guardé el cuaderno «{nombre}» con {} hojas en {}", self.hojas.len(), ruta.display()),
             Err(e) => format!("No pude guardar: {e}"),
         };
         self.chat.push((false, aviso, Vec::new()));
+    }
+
+    pub(super) fn elegir_archivo(&mut self, guardar: bool) {
+        if self.dialogo.is_some() {
+            return;
+        }
+        let carpeta = Self::carpeta_circuitos();
+        let _ = std::fs::create_dir_all(&carpeta);
+        let mut orden = std::process::Command::new("zenity");
+        orden.args(["--file-selection", "--file-filter=Cuadernos de µSim | *.json", "--file-filter=Todos | *"]);
+        if guardar {
+            orden.args(["--save", "--title=Guardar cuaderno"]).arg(format!("--filename={}/cuaderno.json", carpeta.display()));
+        } else {
+            orden.arg("--title=Abrir cuaderno").arg(format!("--filename={}/", carpeta.display()));
+        }
+        let (tx, rx) = mpsc::channel();
+        match orden.stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn() {
+            Ok(hijo) => {
+                std::thread::spawn(move || {
+                    let ruta = hijo
+                        .wait_with_output()
+                        .ok()
+                        .filter(|s| s.status.success())
+                        .map(|s| String::from_utf8_lossy(&s.stdout).trim().to_string())
+                        .filter(|s| !s.is_empty())
+                        .map(std::path::PathBuf::from);
+                    let _ = tx.send(ruta);
+                });
+                self.dialogo = Some((guardar, rx));
+            }
+            Err(_) if guardar => self.guardando = Some(String::new()),
+            Err(_) => self.chat.push((false, "No encontré zenity para elegir el archivo. Usa la lista de Abrir".into(), Vec::new())),
+        }
+    }
+
+    pub(super) fn atender_dialogo(&mut self, ctx: &egui::Context) {
+        let Some((guardar, rx)) = &self.dialogo else { return };
+        let guardar = *guardar;
+        match rx.try_recv() {
+            Err(mpsc::TryRecvError::Empty) => ctx.request_repaint_after(std::time::Duration::from_millis(200)),
+            Err(mpsc::TryRecvError::Disconnected) | Ok(None) => self.dialogo = None,
+            Ok(Some(ruta)) => {
+                self.dialogo = None;
+                if guardar {
+                    self.guardar_en(ruta);
+                } else {
+                    self.abrir_circuito(&ruta);
+                }
+            }
+        }
     }
 
     pub(super) fn cuaderno(&self) -> serde_json::Value {

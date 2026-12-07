@@ -34,6 +34,7 @@ fn etiqueta(c: &crate::circuito::Componente) -> String {
         Tipo::Nand => "NAND".into(),
         Tipo::Or => "OR".into(),
         Tipo::Not => "NOT".into(),
+        Tipo::Logica => format!("entrada lógica en {}", c.valor),
         Tipo::Rele => format!("relé {} V", c.valor),
         Tipo::Transformador => format!("transformador {}", if c.valor.contains(':') { c.valor.clone() } else { format!("{}:1", c.valor) }),
         Tipo::Potenciometro => {

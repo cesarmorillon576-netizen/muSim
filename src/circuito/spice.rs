@@ -344,10 +344,14 @@ pub fn operacion(netlist: &str) -> Result<Operacion, String> {
         };
         let nombre = nombre.trim();
         if let Some(fuente) = nombre.strip_suffix("#branch") {
-            op.corrientes.push((fuente.strip_prefix("vs_").unwrap_or(fuente).to_uppercase(), valor));
+            let n = fuente.strip_prefix("vs_").unwrap_or(fuente).to_uppercase();
+            if !op.corrientes.iter().any(|(x, _)| *x == n) {
+                op.corrientes.push((n, valor));
+            }
         } else if let Some(resto) = nombre.strip_prefix('@') {
             if let Some((componente, campo)) = resto.split_once('[')
                 && matches!(campo, "i]" | "ic]")
+                && !op.corrientes.iter().any(|(x, _)| x.eq_ignore_ascii_case(componente))
             {
                 op.corrientes.push((componente.to_uppercase(), valor));
             }

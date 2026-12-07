@@ -54,13 +54,14 @@ El diseño completo está en [`docs/diseño.md`](docs/diseño.md).
 - Piezas dibujadas a mano que se mueven como trazos de pluma.
 - Biblioteca por categorías: pasivos, fuentes, semiconductores, interruptores y protección, medición y lógica.
 - Modos de mover, seleccionar con recuadro y borrar.
+- Doble clic en un cable le pone un nodo para sacar otro cable. Al dibujar un cable también se puede terminar en medio de otro. Borrar un nodo con dos cables los une en uno.
 - Si sueltas una pieza sobre una patita o un cable, se conecta sola.
 - Deshacer y rehacer con animación de borrador y pluma.
 - Varias hojas. Al cambiar de hoja se pasa la página, y al reiniciar la hoja se arruga.
 - Cada pieza tiene su nota: valor, color del LED, modelo del diodo, potencia de la resistencia (¼ a 5 W) y voltaje máximo de los capacitores.
 - Al pasar el mouse sobre un valor de abajo, su pieza o su nodo se marca con lápiz rojo en el lienzo.
 - Snapshots: la hoja se dobla y se va al botón µ. Se puede regresar a cualquiera.
-- Guardar y abrir el cuaderno completo: todas las hojas con su dominio, la hoja actual y los snapshots.
+- Guardar y abrir el cuaderno completo en la carpeta que elijas: todas las hojas con su dominio, la hoja actual y los snapshots.
 
 **Netlist**
 - Editable a mano. Cualquier pieza se escribe como `NOMBRE nodos valor` y aparece conectada en el lienzo, por ejemplo `LP1 n1 0 12 5` (foco), `T1 n1 0 n2 0 200:100` (transformador) o `SW1 n1 n2 cerrado`.
@@ -79,6 +80,7 @@ El diseño completo está en [`docs/diseño.md`](docs/diseño.md).
 
 **Visión**
 - Fuentes DC y senoidales, resistencias, capacitores, LED, diodos, zener, interruptores, potenciómetros, transistores, inductores y tierra.
+- Compuertas AND, NAND, OR y NOT, cuadritos con 0 o 1 como entradas lógicas, fusibles (rectángulo vacío o con el cable atravesándolo), focos (círculo con X) y electrolíticos (placa rectangular hueca y placa curva). Un cuadrito al final del circuito se vuelve la sonda para ver el resultado.
 - Ignora lo que queda fuera de la hoja y corrige fotos con poca luz.
 
 **Qwen**
@@ -91,7 +93,7 @@ El diseño completo está en [`docs/diseño.md`](docs/diseño.md).
 | `ajustar_valor` | Busca con el simulador el valor para que una medida llegue a un objetivo |
 | `evitar_que_se_queme` | Busca el valor que protege a otro componente |
 | `ajustar_pasa_bajos` y `calcular_rc_pasa_bajos` | Filtro RC a una frecuencia de corte |
-| `agregar_componente` | Agrega una pieza en paralelo a otra o entre dos nodos, y aparece conectada en el lienzo |
+| `agregar_componente` | Agrega cualquier pieza, desde una resistencia hasta un transformador, en paralelo a otra o entre nodos del mapa, y aparece conectada en el lienzo |
 | `cambiar_dominio` | Pasa el lienzo a tiempo, *s* o fasores. En fasores regresa el voltaje de cada nodo |
 | `comparar_con_snapshot` | Qué valores y piezas cambiaron, cómo cambiaron los voltajes y corrientes, y qué se quema ahora |
 

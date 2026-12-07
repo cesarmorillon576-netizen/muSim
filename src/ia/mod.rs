@@ -47,6 +47,7 @@ pub fn mapa(netlist: &str) -> String {
             let modelo = p[3].to_ascii_uppercase();
             let (que, valor, limite, nodos) = match grande.chars().next()? {
                 'V' if grande.starts_with("VAM") => ("amperímetro", "mide corriente".into(), None, json!([n(1), n(2)])),
+                'V' if grande.starts_with("VIN") => ("entrada lógica", if p[3] == "0" { "0 (0 V)".into() } else { "1 (5 V)".into() }, None, json!({ "salida": n(1) })),
                 'V' if l.contains("SIN(") => ("fuente senoidal", l[l.find("SIN(")?..].split(')').next()?.to_string() + ")", None, json!({ "+": n(1), "-": n(2) })),
                 'V' => ("fuente de voltaje DC", format!("{} V", p[3]), None, json!({ "+": n(1), "-": n(2) })),
                 'R' if grande.starts_with("RVM") => ("voltímetro", "mide voltaje".into(), None, json!([n(1), n(2)])),
@@ -466,6 +467,24 @@ mod tests {
         assert!(comparar_con_snapshot(ahora, &snaps, "").unwrap().contains("1: Snapshot 1"));
         assert!(comparar_con_snapshot(ahora, &snaps, "10:00").is_ok());
         assert!(comparar_con_snapshot(ahora, &[], "1").is_err());
+    }
+
+    #[test]
+    fn agregar_cualquier_pieza_y_que_aparezca_de_verdad() {
+        use crate::circuito::{Circuito, Tipo};
+        let mut c = Circuito::ejemplo_led();
+        let red = c.netlist().texto;
+        let (red, _) = agregar_componente(&red, &json!({ "tipo": "transformador", "nodos": ["n1", "0", "n2", "0"] })).unwrap();
+        let (red, _) = agregar_componente(&red, &json!({ "tipo": "foco", "valor": "24 10", "en_paralelo_a": "R1" })).unwrap();
+        let (red, _) = agregar_componente(&red, &json!({ "tipo": "and", "nodos": ["n1", "n2", "n2"] })).unwrap();
+        assert!(spice::operacion(&red).is_ok(), "{red}");
+        let antes = c.componentes.len();
+        c.aplicar(&red);
+        let tipos: Vec<Tipo> = c.componentes.iter().skip(antes).map(|x| x.tipo).collect();
+        assert_eq!(tipos, vec![Tipo::Transformador, Tipo::Foco, Tipo::And], "{red}");
+        assert_eq!(c.componentes.iter().find(|x| x.tipo == Tipo::Foco).unwrap().valor, "24 10");
+        assert!(agregar_componente(&red, &json!({ "tipo": "transformador", "nodos": ["n1", "0"] })).is_err());
+        assert!(agregar_componente(&red, &json!({ "tipo": "foco", "nodos": ["n1", "n9"] })).is_err());
     }
 
     #[test]

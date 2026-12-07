@@ -110,6 +110,26 @@ def cruces(pixeles, a, b):
     return int(np.sum(signos[1:] != signos[:-1])), t / largo, np.abs(s)
 
 
+def jorobas(pixeles, a, b):
+    largo = np.linalg.norm(b - a) + 1e-6
+    u = (b - a) / largo
+    normal = np.array([-u[1], u[0]])
+    t = (pixeles - a) @ u
+    s = (pixeles - a) @ normal
+    cajas = [(t >= c) & (t < c + 3) for c in np.arange(0, largo, 3)]
+    cajas = [k for k in cajas if np.any(k)]
+    if len(cajas) < 12:
+        return 0
+    mejor = 0
+    for perfil in (np.array([s[k].max() for k in cajas]), -np.array([s[k].min() for k in cajas])):
+        bajo, alto = np.percentile(perfil, 10), np.percentile(perfil, 90)
+        if alto - bajo < 4 or alto - bajo > 0.3 * largo:
+            continue
+        arriba = perfil > (bajo + alto) / 2
+        mejor = max(mejor, int(np.count_nonzero(arriba[1:] & ~arriba[:-1])))
+    return mejor
+
+
 def tiene_hueco(tinta, blob):
     ys, xs = np.nonzero(blob)
     if len(xs) == 0:
@@ -276,21 +296,222 @@ def salidas(tinta, x, y, r):
     return [float(np.angle(np.mean(np.exp(1j * np.array(t))))) for t in tramos if len(t) <= 12]
 
 
-def senoidales(tinta):
+def punta_de(hueco, x, y, w, h):
+    mascara = np.zeros((h + 2, w + 2), np.uint8)
+    cv2.drawContours(mascara, [hueco - [x - 1, y - 1]], -1, 255, -1)
+    columna = mascara[:, min(w, int(w * 0.88)) + 1]
+    return np.count_nonzero(columna) / max(h, 1)
+
+
+def digito_en(tinta, hueco, x, y, w, h):
+    mascara = np.zeros(tinta.shape, np.uint8)
+    cv2.drawContours(mascara, [cv2.convexHull(hueco)], -1, 255, -1)
+    mascara = cv2.erode(mascara, np.ones((9, 9), np.uint8))
+    dentro = cv2.bitwise_and(tinta, mascara)
+    n, _, stats, _ = cv2.connectedComponentsWithStats(dentro)
+    trozos = sorted((s for s in stats[1:] if s[4] > 15), key=lambda s: -s[4])
+    if not trozos or (len(trozos) > 1 and trozos[1][4] > 0.4 * trozos[0][4]):
+        return None
+    dx, dy, dw, dh, _ = trozos[0]
+    if not (0.3 * h <= dh <= 0.9 * h) or dw > 1.1 * dh:
+        return None
+    centro = dentro[dy + int(dh * 0.35):dy + int(dh * 0.65), dx + int(dw * 0.35):dx + int(dw * 0.65)]
+    return "0" if centro.size and np.count_nonzero(centro) < 0.12 * centro.size else "1"
+
+
+def vacio(tinta, hueco):
+    mascara = np.zeros(tinta.shape, np.uint8)
+    cv2.drawContours(mascara, [cv2.convexHull(hueco)], -1, 255, -1)
+    mascara = cv2.erode(mascara, np.ones((9, 9), np.uint8))
+    dentro = cv2.bitwise_and(tinta, mascara)
+    if np.count_nonzero(dentro) < 0.01 * max(np.count_nonzero(mascara), 1):
+        return True
+    _, _, w, h = cv2.boundingRect(hueco)
+    n, _, stats, _ = cv2.connectedComponentsWithStats(dentro)
+    trozos = [s for s in stats[1:] if s[4] > 15]
+    return len(trozos) == 1 and trozos[0][2] > 0.6 * w and trozos[0][3] < 0.3 * h
+
+
+def electrolitico(tinta, x, y, w, h, trazo):
+    cx = x + w / 2
+    tira = lambda y0, y1, ancho: tinta[max(int(y0), 0):max(int(y1), 0), max(int(cx - ancho), 0):int(cx + ancho)]
+    arriba = tira(y - 6 * trazo, y - 2.5 * trazo, 1.5 * trazo).any()
+    abajo = tira(y + h + 2.5 * trazo, y + h + 6 * trazo, 1.5 * trazo).any()
+    if arriba == abajo:
+        return None
+    signo = 1 if arriba else -1
+    borde = y + h if arriba else y
+    filas = []
+    for k in range(int(1.5 * trazo), int(1.6 * h + 4 * trazo)):
+        fila = int(borde + signo * k)
+        if not 0 <= fila < tinta.shape[0]:
+            break
+        tinta_fila = np.nonzero(tinta[fila, max(int(x - 0.2 * w), 0):int(x + 1.2 * w)])[0]
+        filas.append((fila, int(np.ptp(tinta_fila)) if len(tinta_fila) > 1 else 0))
+    anchas = [f for f, ancho in filas if ancho > 0.5 * w]
+    if not anchas:
+        return None
+    fin = max(anchas) if signo > 0 else min(anchas)
+    mas = (cx, y - 2 * trazo - 4) if arriba else (cx, y + h + 2 * trazo + 4)
+    menos = (cx, fin + signo * (2 * trazo + 6))
+    caja = (x - 2 * trazo, min(y, fin) - 2 * trazo, x + w + 2 * trazo, max(y + h, fin) + 2 * trazo)
+    return [mas, menos], caja
+
+
+def cables_a_los_lados(tinta, x, y, w, h, trazo):
+    franja = lambda x0, x1: tinta[int(y - 0.2 * h):int(y + 1.2 * h), max(int(x0), 0):max(int(x1), 0)]
+    izquierda = franja(x - 6 * trazo, x - 2.5 * trazo)
+    derecha = franja(x + w + 2.5 * trazo, x + w + 6 * trazo)
+    return izquierda.size > 0 and derecha.size > 0 and izquierda.any() and derecha.any()
+
+
+def alto_en_columna(mascara, x0, x1):
+    franja = mascara[:, max(0, int(x0)):max(int(x0) + 1, int(x1))]
+    filas = np.nonzero(franja.any(axis=1))[0]
+    return 0 if len(filas) == 0 else filas[-1] - filas[0] + 1
+
+
+def compuertas(tinta, crudo):
+    trazo = max(grosor(tinta), 2.0)
+    contornos, jer = cv2.findContours(tinta, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE)
+    hallados = []
+    if jer is None:
+        return hallados
+    cerca = cv2.dilate(tinta, np.ones((5, 5), np.uint8))
+    redondos = [(cx, cy0, r0) for cx, cy0, r0 in circulos_de(tinta.copy()) if lleno(cerca, cx, cy0, r0) >= 0.85]
+    cajas = [cv2.boundingRect(c) for c, j in zip(contornos, jer[0]) if j[3] >= 0]
+    for k, hueco in enumerate(contornos):
+        if jer[0][k][3] < 0:
+            continue
+        area = cv2.contourArea(hueco)
+        x, y, w, h = cv2.boundingRect(hueco)
+        if area < 60 * trazo * trazo or min(w, h) < 5 * trazo or max(w, h) < 9 * trazo or max(w, h) > 90 * trazo:
+            continue
+        casco = cv2.contourArea(cv2.convexHull(hueco))
+        solidez = area / max(casco, 1)
+        rect = area / (w * h)
+        cubre = casco / (w * h)
+        vertices = len(cv2.approxPolyDP(hueco, 0.04 * cv2.arcLength(hueco, True), True))
+        punta = punta_de(hueco, x, y, w, h)
+        cy = y + h / 2
+        if any(np.hypot(x + w / 2 - cx, cy - cy0) < r0 for cx, cy0, r0 in redondos):
+            continue
+        fuera = 2 * trazo + 4
+        relleno = np.zeros((h + 2, w + 2), np.uint8)
+        cv2.drawContours(relleno, [hueco - [x - 1, y - 1]], -1, 255, -1)
+        plano_izquierdo = np.count_nonzero(relleno[:, int(w * 0.1) + 1]) > 0.7 * h
+        if vertices == 3 and solidez > 0.9 and rect < 0.7 and h >= 10 * trazo and plano_izquierdo and punta < 0.35:
+            zona = tinta[int(y - 0.2 * h):int(y + 1.2 * h), int(x + w - trazo):int(x + w + 0.3 * h)]
+            if alto_en_columna(zona, 0, zona.shape[1]) > 0.6 * h:
+                continue
+            tipo, puntas = "not", [(x - fuera, cy), (x + w + fuera + 0.25 * h, cy)]
+        elif cubre > 0.8 and 1.8 < w / h < 4.5 and h < 30 * trazo and vacio(crudo, hueco) and cables_a_los_lados(tinta, x, y, w, h, trazo):
+            tipo, puntas = "fusible", [(x - fuera, cy), (x + w + fuera, cy)]
+        elif cubre > 0.8 and 1.8 < max(w / h, h / w) < 4.5 and max(w, h) < 40 * trazo and vacio(crudo, hueco) and (
+            (w > h and electrolitico(tinta, x, y, w, h, trazo)) or (h > w and electrolitico(tinta.T, y, x, h, w, trazo))
+        ):
+            if w > h:
+                puntas, caja = electrolitico(tinta, x, y, w, h, trazo)
+            else:
+                puntas, caja = electrolitico(tinta.T, y, x, h, w, trazo)
+                puntas = [(py, px) for px, py in puntas]
+                caja = (caja[1], caja[0], caja[3], caja[2])
+            gemela = any(
+                (x2, y2) != (x, y) and abs(w2 - w) < 0.3 * w and abs(h2 - h) < 0.3 * h and abs(x2 - x) + abs(y2 - y) < 3 * max(w, h)
+                for x2, y2, w2, h2 in cajas
+            )
+            if gemela and sum(puntas[0]) > sum(puntas[1]):
+                puntas = puntas[::-1]
+            tinta[max(int(caja[1]), 0):int(caja[3]), max(int(caja[0]), 0):int(caja[2])] = 0
+            hallados.append(("electrolitico", [np.array(q) for q in puntas], max(0.5 * max(w, h), 8 * trazo), None))
+            continue
+        elif cubre > 0.85 and 1.25 < w / h < 2.6 and h < 30 * trazo:
+            valor = digito_en(crudo, hueco, x, y, w, h)
+            if valor is None:
+                continue
+            tipo, puntas = "entrada", [(x + w + fuera, cy), (x - fuera, cy)]
+        elif solidez > 0.93 and rect > 0.78 and 0.7 < w / h < 1.4 and punta > 0.45 and plano_izquierdo and min(w, h) >= 9 * trazo:
+            tipo, puntas = "and", [(x - fuera, y + 0.25 * h), (x - fuera, y + 0.75 * h), (x + w + fuera, cy)]
+        elif solidez < 0.92 and 0.5 < rect < 0.8 and punta < 0.45 and 0.8 < w / h < 1.6 and h >= 22 * trazo:
+            tipo, puntas = "or", [(x - fuera + 0.2 * w, y + 0.25 * h), (x - fuera + 0.2 * w, y + 0.75 * h), (x + w + fuera, cy)]
+        else:
+            continue
+        if tipo == "and":
+            derecha = tinta[int(cy - 0.15 * h):int(cy + 0.15 * h), int(x + w + 2 * trazo):int(x + w + 0.35 * h)]
+            cs, j2 = cv2.findContours(derecha.copy(), cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE)
+            if j2 is not None and any(jj[3] >= 0 for jj in j2[0]):
+                tipo = "nand"
+        borrar = np.zeros(tinta.shape, np.uint8)
+        cv2.drawContours(borrar, [hueco], -1, 255, -1)
+        borrar = cv2.dilate(borrar, np.ones((int(4 * trazo) | 1, int(4 * trazo) | 1), np.uint8))
+        if tipo in ("not", "nand"):
+            cv2.circle(borrar, (int(x + w + 0.15 * h), int(cy)), int(0.18 * h + 2 * trazo), 255, -1)
+        tinta[borrar > 0] = 0
+        hallados.append((tipo, [np.array(p) for p in puntas], max(0.3 * h, 8 * trazo), valor if tipo == "entrada" else None))
+    return hallados
+
+
+def conectar_compuertas(compuertas, nodos):
+    ys, xs = np.nonzero(nodos)
+    if len(xs) == 0:
+        return []
+    todos = np.stack([xs, ys], 1).astype(float)
+    cerca = lambda punta, alcance: (lambda d: (int(nodos[ys[int(np.argmin(d))], xs[int(np.argmin(d))]]), todos[int(np.argmin(d))]) if d.min() <= alcance else None)(np.linalg.norm(todos - punta, axis=1))
+    hallados = []
+    for tipo, puntas, alcance, valor in compuertas:
+        if tipo == "entrada":
+            salida, llegada = cerca(puntas[0], alcance), cerca(puntas[1], alcance)
+            if salida is not None:
+                n, p = salida
+                hallados.append({"tipo": "entrada", "a": n, "b": n, "pa": p.tolist(), "pb": p.tolist(), "valor": valor})
+            elif llegada is not None:
+                n, p = llegada
+                hallados.append({"tipo": "sonda", "a": n, "b": n, "pa": p.tolist(), "pb": p.tolist()})
+            continue
+        patas = [cerca(p, alcance if tipo != "fusible" else alcance * 0.5) for p in puntas]
+        if any(x is None for x in patas) or patas[-1][0] in [x[0] for x in patas[:-1]]:
+            continue
+        c = {"tipo": tipo}
+        for llave, (n, p) in zip(("a", "b", "c"), patas):
+            c[llave] = n
+            c["p" + llave] = p.tolist()
+        hallados.append(c)
+    return hallados
+
+
+def diagonales(tinta, x, y, r):
+    gordo = cv2.dilate(tinta, np.ones((5, 5), np.uint8))
+    marca, _ = anillo_en(gordo, x, y, 0.45 * r)
+    cruces = int(np.count_nonzero(marca & ~np.roll(marca, 1)))
+    alto, ancho = tinta.shape
+    centro = gordo[max(int(y - 0.15 * r), 0):min(int(y + 0.15 * r) + 1, alto), max(int(x - 0.15 * r), 0):min(int(x + 0.15 * r) + 1, ancho)]
+    return 1.0 if cruces == 4 and centro.any() else 0.0
+
+
+def contenido(crudo, x, y, r):
+    mascara = np.zeros(crudo.shape, np.uint8)
+    cv2.circle(mascara, (int(x), int(y)), max(int(0.6 * r), 1), 255, -1)
+    return np.count_nonzero(cv2.bitwise_and(crudo, mascara)) / max(np.count_nonzero(mascara), 1)
+
+
+def senoidales(tinta, crudo=None):
     halladas = []
     cerca = cv2.dilate(tinta, np.ones((5, 5), np.uint8))
     for x, y, r in circulos_de(tinta):
-        if lleno(cerca, x, y, r) < 0.85:
+        anillo = lleno(cerca, x, y, r)
+        foco = anillo >= 0.5 and diagonales(tinta, x, y, r) > 0.75
+        con_algo = crudo is not None and contenido(crudo, x, y, r) > 0.03
+        if anillo < 0.85 and not foco and not (anillo >= 0.5 and con_algo):
             continue
         lados = salidas(tinta, x, y, r)
-        if len(lados) != 2:
-            continue
-        diferencia = abs(np.angle(np.exp(1j * (lados[0] - lados[1]))))
-        if diferencia < np.radians(150):
+        pares = [(a, b) for k, a in enumerate(lados) for b in lados[k + 1:] if abs(np.angle(np.exp(1j * (a - b)))) >= np.radians(150)]
+        if foco and pares:
+            lados = list(pares[0])
+        elif len(lados) != 2 or not pares:
             continue
         cv2.circle(tinta, (int(round(x)), int(round(y))), int(round(r + 6)), 0, -1)
         puntas = [np.array([x + (r + 12) * np.cos(a), y + (r + 12) * np.sin(a)]) for a in lados]
-        halladas.append(("senoidal", puntas, r + 12))
+        halladas.append(("foco" if foco else "senoidal", puntas, r + 12))
     return halladas
 
 
@@ -406,6 +627,9 @@ def simbolos(resto, nodos, tinta, crudo):
             pix = np.stack([xs, ys], 1).astype(float)
             vueltas, t, s = cruces(pix, pa, pb)
             if len(pix) < 60 or np.linalg.norm(pb - pa) < 15:
+                continue
+            if vueltas <= 1 and jorobas(pix, pa, pb) >= 4:
+                hallados.append({"tipo": "inductor", "a": int(na), "b": int(nb), "pa": pa.tolist(), "pb": pb.tolist()})
                 continue
             if s.max() < 8 or (vueltas <= 1 and not tiene_hueco(tinta, blob) and s.max() < 0.25 * np.linalg.norm(pb - pa)):
                 hallados.append({"tipo": "rectas", "a": int(na), "b": int(nb), "pa": pa.tolist(), "pb": pb.tolist(), "pixeles": int(len(pix))})
@@ -717,7 +941,8 @@ def leer(ruta):
     img = cv2.resize(original, None, fx=escala, fy=escala, interpolation=cv2.INTER_AREA)
     crudo = cv2.bitwise_and(tinta_de(img, 30), hoja_de(img))
     tinta = solo_circuito(crudo, 80)
-    especiales = senoidales(tinta) + bobinas(tinta)
+    logicas = compuertas(tinta, crudo)
+    especiales = senoidales(tinta, crudo) + bobinas(tinta)
     tinta = sin_circulos(tinta, tinta)
     rectas = rectos(tinta, 22)
     nodos, total = nodos_de(rectas, 25)
@@ -732,7 +957,9 @@ def leer(ruta):
     componentes += interruptores(sueltos, nodos, unidos)
     componentes += palancas(crudo, tinta, nodos, unidos)
     componentes = limpiar(componentes, nodos)
-    componentes += tierras(componentes, nodos, crudo)
+    componentes += conectar_compuertas(logicas, nodos)
+    sondas = {c["a"] for c in componentes if c["tipo"] == "sonda"}
+    componentes += [t for t in tierras(componentes, nodos, crudo) if t["a"] not in sondas]
     return {"nodos": total, "componentes": componentes, "ancho": img.shape[1], "alto": img.shape[0]}
 
 

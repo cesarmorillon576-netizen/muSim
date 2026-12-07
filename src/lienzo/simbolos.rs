@@ -353,12 +353,28 @@ pub fn simbolo(
             puntos.push(p(3.1, 0.0));
             tinta(&puntos);
             linea(p(3.1, 0.0), p(4.0, 0.0));
-            linea(p(2.0, -2.0), p(2.0, -0.95));
+            let giro = detalle
+                .split_whitespace()
+                .nth(1)
+                .and_then(|g| g.trim_end_matches('%').parse::<f32>().ok())
+                .unwrap_or(50.0)
+                .clamp(0.0, 100.0)
+                / 100.0;
+            let x = 3.0 - 2.0 * giro;
+            linea(p(2.0, -2.0), p(2.0, -1.35));
+            linea(p(2.0, -1.35), p(x, -1.35));
+            linea(p(x, -1.35), p(x, -0.95));
             pintor.add(Shape::convex_polygon(
-                vec![p(1.75, -0.95), p(2.25, -0.95), p(2.0, -0.5)],
+                vec![p(x - 0.25, -0.95), p(x + 0.25, -0.95), p(x, -0.5)],
                 color,
                 Stroke::NONE,
             ));
+            if escala >= 16.0 {
+                let lapiz = color.gamma_multiply(0.55);
+                let letra = estilo::mano(escala * 0.34);
+                pintor.text(p(0.55, 0.55), Align2::CENTER_CENTER, "100", letra.clone(), lapiz);
+                pintor.text(p(3.45, 0.55), Align2::CENTER_CENTER, "0", letra, lapiz);
+            }
         }
         Tipo::Transistor => {
             circulo(p(1.3, 0.0), escala * 1.1);
@@ -390,6 +406,14 @@ pub fn simbolo(
             pintor.line_segment([p(0.9, 0.0), punta], Stroke::new(trazo.width * 1.2, color));
             pintor.circle_filled(p(0.9, 0.0), escala * 0.1, color);
             circulo(p(2.1, 0.0), escala * 0.1);
+        }
+        Tipo::Logica => {
+            let alto = detalle.trim() != "0";
+            linea(p(-0.75, 0.0), p(0.0, 0.0));
+            let caja = vec![p(-2.3, -0.7), p(-0.75, -0.7), p(-0.75, 0.7), p(-2.3, 0.7)];
+            pintor.add(Shape::convex_polygon(caja.iter().map(|q| *q + Vec2::splat(escala * 0.12)).collect(), color, Stroke::NONE));
+            poligono(caja, if alto { estilo::RESALTADOR } else { estilo::PAPEL_CLARO });
+            pintor.text(p(-1.52, 0.0), Align2::CENTER_CENTER, if alto { "1" } else { "0" }, estilo::mano(escala * 1.0), color);
         }
         Tipo::Nodo => {
             pintor.circle_filled(base, (escala * 0.16).max(3.5), color);

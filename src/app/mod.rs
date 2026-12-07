@@ -109,6 +109,8 @@ pub struct App {
     netlist_editada: Option<String>,
     aviso_netlist: String,
     guardando: Option<String>,
+    foto_al_lado: bool,
+    dialogo: Option<(bool, mpsc::Receiver<Option<std::path::PathBuf>>)>,
     reloj: f64,
     hojas: Vec<Hoja>,
     hoja_actual: usize,
@@ -120,6 +122,7 @@ pub struct App {
     osc_ventana: bool,
     rect_taller: Option<Rect>,
     ac_pendiente: bool,
+    calculando: Option<Receiver<simulacion::Calculo>>,
     clave_analisis: String,
     mu_recibe: (f64, f64),
     mcp_vivo: Option<Receiver<(String, mpsc::Sender<Option<String>>)>>,
@@ -179,11 +182,14 @@ fn segundos(t: f64) -> String {
 }
 
 fn hz(f: f64) -> String {
-    match f {
-        f if f >= 1e6 => format!("{:.3} MHz", f / 1e6),
-        f if f >= 1e3 => format!("{:.2} kHz", f / 1e3),
-        f => format!("{f:.1} Hz"),
-    }
+    let (v, unidad) = if f >= 1e6 { (f / 1e6, "MHz") } else if f >= 1e3 { (f / 1e3, "kHz") } else { (f, "Hz") };
+    let texto = match v {
+        v if v >= 100.0 => format!("{v:.0}"),
+        v if v >= 10.0 => format!("{v:.1}"),
+        v => format!("{v:.2}"),
+    };
+    let texto = if texto.contains('.') { texto.trim_end_matches('0').trim_end_matches('.').to_string() } else { texto };
+    format!("{texto} {unidad}")
 }
 
 impl App {
@@ -240,6 +246,8 @@ impl App {
             netlist_editada: None,
             aviso_netlist: String::new(),
             guardando: None,
+            dialogo: None,
+            foto_al_lado: false,
             reloj: 0.0,
             hojas: vec![Hoja::default()],
             hoja_actual: 0,
@@ -251,6 +259,7 @@ impl App {
             osc_ventana: false,
             rect_taller: None,
             ac_pendiente: false,
+            calculando: None,
             clave_analisis: String::new(),
             mu_recibe: (0.0, 0.0),
             mcp_vivo: None,
@@ -322,8 +331,8 @@ impl eframe::App for App {
         {
             let mut limpia = (**imagen).clone();
             let ppp = ctx.pixels_per_point();
-            let papel = estilo::PAPEL;
-            for r in &self.flotantes {
+            let cuadriculado = self.lienzo.papel_vacio(limpia.size, ppp);
+            for r in self.flotantes.iter().chain(&self.rect_taller) {
                 let x0 = (r.min.x * ppp).max(0.0) as usize;
                 let y0 = (r.min.y * ppp).max(0.0) as usize;
                 let x1 = ((r.max.x * ppp) as usize).min(limpia.width());
@@ -331,7 +340,7 @@ impl eframe::App for App {
                 let ancho = limpia.width();
                 for y in y0..y1 {
                     for x in x0..x1 {
-                        limpia.pixels[y * ancho + x] = papel;
+                        limpia.pixels[y * ancho + x] = cuadriculado.pixels[y * ancho + x];
                     }
                 }
             }
@@ -377,6 +386,16 @@ impl eframe::App for App {
                 self.fotos.insert(self.hoja_actual, (std::sync::Arc::new(limpia.clone()), zona));
             }
             self.hacer(accion);
+            }
+        }
+        if let Some(rx) = &self.calculando {
+            match rx.try_recv() {
+                Ok(c) => {
+                    self.calculando = None;
+                    self.aplicar_calculo(c);
+                }
+                Err(TryRecvError::Empty) => ctx.request_repaint_after(Duration::from_millis(30)),
+                Err(TryRecvError::Disconnected) => self.calculando = None,
             }
         }
         self.revisar_ia(ctx);
@@ -444,6 +463,7 @@ impl eframe::App for App {
             self.pagina = None;
         }
         self.ventana_guardar(ctx);
+        self.atender_dialogo(ctx);
         if !ctx.wants_keyboard_input() {
             let (z, y, mayus) = ctx.input(|i| (i.modifiers.command && i.key_pressed(egui::Key::Z), i.modifiers.command && i.key_pressed(egui::Key::Y), i.modifiers.shift));
             if y || (z && mayus) {
@@ -624,6 +644,18 @@ mod pruebas_app {
         assert_eq!(otra.netlist, Circuito::ejemplo_divisor().netlist().texto);
         assert_eq!(otra.lienzo.dominio, dominio::Dominio::S);
         assert_eq!(Circuito::de_archivo(&guardado).unwrap().netlist().texto, Circuito::ejemplo_led().netlist().texto, "el MCP abre la hoja actual");
+    }
+
+    #[test]
+    fn la_ventana_de_tiempo_se_ajusta_a_la_descarga() {
+        let serie = spice::Serie {
+            tiempo: (0..=100).map(|k| k as f64 * 0.03).collect(),
+            valores: vec![(0..=100).map(|k| (-(k as f64 * 0.03) / 0.15).exp()).collect()],
+        };
+        let t = simulacion::estabiliza(&serie);
+        assert!((0.5..0.7).contains(&t), "{t}");
+        let plana = spice::Serie { tiempo: vec![0.0, 1.0], valores: vec![vec![2.0, 2.0]] };
+        assert_eq!(simulacion::estabiliza(&plana), 0.0);
     }
 
     #[test]

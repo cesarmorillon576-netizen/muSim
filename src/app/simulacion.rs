@@ -78,12 +78,31 @@ impl App {
             }];
             return;
         }
-        self.ac_pendiente = true;
-        if self.necesita_frecuencia() {
-            self.ac_pendiente = false;
-            self.simular();
+        let con_ac = self.necesita_frecuencia();
+        self.ac_pendiente = !con_ac;
+        let (circuito, netlist, nodo, previo, clave) =
+            (self.circuito.clone(), self.netlist.clone(), self.nodo.clone(), self.estado_previo.clone(), self.clave_analisis.clone());
+        let trabajo = move || calcular(circuito, netlist, nodo, previo, con_ac, clave);
+        if cfg!(test) {
+            let c = trabajo();
+            self.aplicar_calculo(c);
+        } else {
+            let (tx, rx) = mpsc::channel();
+            std::thread::spawn(move || {
+                let _ = tx.send(trabajo());
+            });
+            self.calculando = Some(rx);
         }
-        self.medir();
+    }
+
+    pub(super) fn aplicar_calculo(&mut self, c: Calculo) {
+        if c.clave != self.clave_analisis {
+            return;
+        }
+        if let Some(ac) = c.ac {
+            self.aplicar_ac(ac);
+        }
+        self.aplicar_medicion(c.tran, c.op, c.revisiones);
     }
 
     pub(super) fn necesita_frecuencia(&self) -> bool {
@@ -91,20 +110,26 @@ impl App {
     }
 
     pub(super) fn simular(&mut self) {
-        if self.nodo.is_empty() || self.nodo == "0" {
+        let ac = ac_de(&self.netlist, &self.nodo);
+        self.aplicar_ac(ac);
+    }
+
+    fn aplicar_ac(&mut self, ac: Option<Result<Vec<[f64; 2]>, String>>) {
+        let Some(ac) = ac else {
             self.mensaje = "Pon la sonda: clic derecho en una patita del circuito".into();
             self.puntos.clear();
             self.corte = None;
             return;
-        }
-        match spice::simular(&self.netlist, &self.nodo) {
+        };
+        match ac {
             Ok(puntos) => {
                 self.corte = spice::corte(&puntos);
-                let medido = self
-                    .corte
-                    .map_or("sin caída de −3 dB entre 1 Hz y 1 MHz".to_string(), hz);
-                let calculado = spice::corte_rc(&self.netlist).map_or("—".to_string(), hz);
-                self.mensaje = format!("Corte medido: {medido}    calculado con 1/2πRC: {calculado}");
+                let calculado = spice::corte_rc(&self.netlist);
+                self.mensaje = match (self.corte, calculado) {
+                    (Some(f), Some(c)) => format!("Corta en {} y con 1/2πRC da {}", hz(f), hz(c)),
+                    (Some(f), None) => format!("Corta en {}", hz(f)),
+                    (None, _) => "No baja 3 dB entre 1 Hz y 1 MHz".into(),
+                };
                 self.puntos = puntos;
             }
             Err(error) => {
@@ -115,64 +140,10 @@ impl App {
         }
     }
 
-    pub(super) fn preparar_transitorio(&mut self) {
-        self.tran = None;
-        let Some(duracion) = self.circuito.duracion_transitorio() else {
-            return;
-        };
-        let mut vectores: Vec<String> = (0..self.circuito.cables.len())
-            .map(|k| format!("i(vcable{k})"))
-            .collect();
-        let comps: Vec<String> = self
-            .circuito
-            .componentes
-            .iter()
-            .filter(|c| matches!(c.tipo, Tipo::Led | Tipo::Diodo | Tipo::Resistencia))
-            .map(|c| c.nombre.clone())
-            .collect();
-        for nombre in &comps {
-            vectores.push(if nombre.starts_with('D') { format!("i(vs_{})", nombre.to_lowercase()) } else { format!("@{}[i]", nombre.to_lowercase()) });
-        }
-        let sonda = self.circuito.sonda.map(|s| self.circuito.nodo_de_cables(s)).filter(|n| n != "0").map(|n| {
-            vectores.push(format!("v({n})"));
-            vectores.len() - 1
-        });
-        let mut netlist = self.circuito.netlist_de_cables();
-        let iniciales: Vec<String> = self
-            .circuito
-            .componentes
-            .iter()
-            .filter(|c| c.tipo == Tipo::Capacitor)
-            .flat_map(|c| {
-                [0, 1].map(|pata| {
-                    self.circuito
-                        .nodo_de_cables(circuito::Extremo { id: c.id, pata })
-                })
-            })
-            .filter(|n| n != "0")
-            .filter_map(|n| {
-                let v = self.estado_previo.iter().find(|(k, _)| *k == n)?.1;
-                Some(format!("v({n})={v}"))
-            })
-            .collect();
-        if !iniciales.is_empty() {
-            netlist.push_str(&format!("\n.ic {}", iniciales.join(" ")));
-        }
-        if let Ok(serie) = spice::transitorio(&netlist, duracion, &vectores) {
-            self.tran = Some(Tran {
-                serie,
-                ncables: self.circuito.cables.len(),
-                comps,
-                sonda,
-                duracion,
-                inicio: None,
-            });
-        }
-    }
 
-    pub(super) fn medir(&mut self) {
-        self.preparar_transitorio();
-        let op = match spice::operacion(&self.circuito.netlist_de_cables()) {
+    fn aplicar_medicion(&mut self, tran: Option<Tran>, op: Result<spice::Operacion, String>, revisiones: Result<Vec<spice::Revision>, String>) {
+        self.tran = tran;
+        let op = match op {
             Ok(op) => op,
             Err(e) => {
                 self.cables.clear();
@@ -258,7 +229,8 @@ impl App {
                 c.valor = format!("{} fundido", c.valor.trim());
             }
             self.netlist = self.circuito.netlist().texto;
-            self.medir();
+            self.clave_analisis.clear();
+            self.analizar();
             return;
         }
         let mut voltajes: Vec<(String, f64)> = Vec::new();
@@ -275,7 +247,7 @@ impl App {
             voltajes.push((nombre, v));
         }
         voltajes.sort_by(|a, b| a.0.len().cmp(&b.0.len()).then(a.0.cmp(&b.0)));
-        let revisiones = spice::revisar(&self.netlist).unwrap_or_else(|_| {
+        let revisiones = revisiones.unwrap_or_else(|_| {
             spice::revisar_con(&self.netlist, &spice::Operacion { voltajes: Vec::new(), corrientes: propias.clone() })
         });
         self.quemados = revisiones
@@ -311,4 +283,99 @@ impl App {
             .chain(avisos.iter().map(|(n, problema)| format!("⚠ {n} {problema}")))
             .collect();
     }
+}
+
+pub(super) struct Calculo {
+    clave: String,
+    tran: Option<Tran>,
+    op: Result<spice::Operacion, String>,
+    revisiones: Result<Vec<spice::Revision>, String>,
+    ac: Option<Option<Result<Vec<[f64; 2]>, String>>>,
+}
+
+fn ac_de(netlist: &str, nodo: &str) -> Option<Result<Vec<[f64; 2]>, String>> {
+    (!nodo.is_empty() && nodo != "0").then(|| spice::simular(netlist, nodo))
+}
+
+fn calcular(circuito: Circuito, netlist: String, nodo: String, previo: Vec<(String, f64)>, con_ac: bool, clave: String) -> Calculo {
+    Calculo {
+        tran: transitorio_de(&circuito, &previo),
+        op: spice::operacion(&circuito.netlist_de_cables()),
+        revisiones: spice::revisar(&netlist),
+        ac: con_ac.then(|| ac_de(&netlist, &nodo)),
+        clave,
+    }
+}
+
+fn transitorio_de(circuito: &Circuito, previo: &[(String, f64)]) -> Option<Tran> {
+    let duracion = circuito.duracion_transitorio()?;
+    let mut vectores: Vec<String> = (0..circuito.cables.len())
+        .map(|k| format!("i(vcable{k})"))
+        .collect();
+    let comps: Vec<String> = circuito
+        .componentes
+        .iter()
+        .filter(|c| matches!(c.tipo, Tipo::Led | Tipo::Diodo | Tipo::Resistencia))
+        .map(|c| c.nombre.clone())
+        .collect();
+    for nombre in &comps {
+        vectores.push(if nombre.starts_with('D') { format!("i(vs_{})", nombre.to_lowercase()) } else { format!("@{}[i]", nombre.to_lowercase()) });
+    }
+    let sonda = circuito.sonda.map(|s| circuito.nodo_de_cables(s)).filter(|n| n != "0").map(|n| {
+        vectores.push(format!("v({n})"));
+        vectores.len() - 1
+    });
+    let mut netlist = circuito.netlist_de_cables();
+    let iniciales: Vec<String> = circuito
+        .componentes
+        .iter()
+        .filter(|c| c.tipo == Tipo::Capacitor)
+        .flat_map(|c| {
+            [0, 1].map(|pata| {
+                circuito
+                    .nodo_de_cables(circuito::Extremo { id: c.id, pata })
+        })
+    })
+        .filter(|n| n != "0")
+        .filter_map(|n| {
+            let v = previo.iter().find(|(k, _)| *k == n)?.1;
+            Some(format!("v({n})={v}"))
+    })
+        .collect();
+    if !iniciales.is_empty() {
+        netlist.push_str(&format!("\n.ic {}", iniciales.join(" ")));
+    }
+    let mut serie = spice::transitorio(&netlist, duracion, &vectores).ok()?;
+    let mut duracion = duracion;
+    let calma = estabiliza(&serie);
+    if calma > 0.0 && calma < 0.35 * duracion
+        && let Ok(otra) = spice::transitorio(&netlist, calma * 1.6, &vectores)
+    {
+        serie = otra;
+        duracion = calma * 1.6;
+    }
+    Some(Tran {
+        serie,
+        ncables: circuito.cables.len(),
+        comps,
+        sonda,
+        duracion,
+        inicio: None,
+    })
+}
+
+pub(super) fn estabiliza(serie: &spice::Serie) -> f64 {
+    let mut calma: f64 = 0.0;
+    for v in &serie.valores {
+        let Some(&fin) = v.last() else { continue };
+        let (min, max) = v.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), x| (a.min(*x), b.max(*x)));
+        let rango = max - min;
+        if rango < 1e-12 {
+            continue;
+        }
+        if let Some(k) = v.iter().rposition(|x| (x - fin).abs() > 0.02 * rango) {
+            calma = calma.max(serie.tiempo.get(k).copied().unwrap_or(0.0));
+        }
+    }
+    calma
 }

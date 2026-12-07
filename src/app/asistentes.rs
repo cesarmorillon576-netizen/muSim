@@ -153,9 +153,14 @@ impl App {
             }
             Ok(Ok(circuito)) => {
                 self.leyendo = None;
-                let partes: Vec<String> = Tipo::TODOS
+                let mut tipos: Vec<Tipo> = Vec::new();
+                for c in &circuito.componentes {
+                    if !matches!(c.tipo, Tipo::Tierra | Tipo::Nodo) && !tipos.contains(&c.tipo) {
+                        tipos.push(c.tipo);
+                    }
+                }
+                let partes: Vec<String> = tipos
                     .into_iter()
-                    .filter(|t| *t != Tipo::Tierra)
                     .filter_map(|t| {
                         let n = circuito.componentes.iter().filter(|c| c.tipo == t).count();
                         (n > 0).then(|| format!("{n} {}", t.nombre().to_lowercase()))
@@ -167,8 +172,13 @@ impl App {
                 );
                 self.chat
                     .push((false, format!("📷 {}", self.aviso_foto), Vec::new()));
-                self.circuito = circuito;
-                self.lienzo.reiniciar();
+                if self.foto_al_lado {
+                    self.circuito.juntar(&circuito);
+                    self.lienzo.encuadrar_todo();
+                } else {
+                    self.circuito = circuito;
+                    self.lienzo.reiniciar();
+                }
                 self.sincronizar();
                 self.ver_mu = false;
             }

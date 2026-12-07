@@ -1,13 +1,14 @@
 # Guion de demostración
 
-Recorrido de unos 10 minutos que muestra las cuatro partes de IA: visión con OpenCV, Qwen con herramientas, voz con Pocket TTS y el reporte en Markdown y Mermaid. Al final, el servidor MCP en vivo.
+Recorrido de unos 10 minutos que muestra las cuatro partes de IA: visión con OpenCV, Qwen con herramientas, voz con Pocket TTS y el servidor MCP para que otra IA use µSim.
 
 ## Antes de empezar
 
 - [ ] `ollama list` muestra `qwen3.5:2b-q4_K_M`.
 - [ ] Ya se le hizo una petición de prueba a Qwen, para confirmar que el modelo carga.
 - [ ] La voz está encendida (bocina del Taller en amarillo) y suena.
-- [ ] El dibujo a mano del circuito está a la mano, con buena luz o con la linterna del celular.
+- [ ] Los dibujos están a la mano: el de compuertas y el del circuito LC. Con pluma, una hoja blanca detrás y el cuaderno sobre la mesa.
+- [ ] La luz no deja la sombra del celular sobre el dibujo. Si hace falta, la linterna del celular.
 - [ ] La ventana se ve completa en el proyector. Con 1024 × 768 todo cabe.
 - [ ] OpenCode tiene la configuración de **Herramientas → Iniciar servidor MCP en vivo** en su `opencode.json`.
 
@@ -37,7 +38,7 @@ Qwen corre en el procesador y puede tardar uno o dos minutos. Mientras tanto se 
 
 ### 4. Del cuaderno al simulador (2 min)
 
-En el Taller, pestaña **Cámara**, tomarle foto al dibujo a mano. OpenCV encuentra la hoja, los cables y los símbolos, y el circuito aparece en una hoja nueva. Los valores se ponen haciendo clic en cada pieza, o desde la pestaña **Netlist** con autocompletado.
+En el Taller, pestaña **Cámara**, tomarle foto al dibujo de compuertas. OpenCV encuentra la hoja, los cables, las compuertas y los cuadritos 0/1, y el circuito aparece en una hoja nueva. Clic en un cuadrito lo cambia de 0 a 1 y la sonda muestra el resultado. Con las tres entradas en 0 la salida es 5 V, porque la NOT invierte. Con el dibujo LC salen la batería, el electrolítico, la bobina, la resistencia y el LED. Los valores se ponen haciendo clic en cada pieza, o desde la pestaña **Netlist** con autocompletado.
 
 ### 5. El mismo circuito en tres dominios (2 min)
 
@@ -57,17 +58,17 @@ Cargar **Filtro RC pasa bajos**.
 
 ### 8. Otra IA usando las mismas herramientas (1 min)
 
-Con el servidor MCP en vivo, pedirle a OpenCode: *"agrega un LED verde en paralelo a R1 y dime si se quema"*. La pieza aparece en el lienzo con su animación y en la esquina se ve qué herramienta usó.
+Con el servidor MCP en vivo, pedirle a OpenCode: *"agrega un LED verde en paralelo a R1 y dime si se quema"*. La pieza aparece en el lienzo con su animación, en un lugar libre afuera del circuito, y en la esquina se ve qué herramienta usó. Si OpenCode escribe una netlist completa con potenciómetro, transistor o compuertas, µSim la acomoda por columnas como un esquemático.
 
 ### 9. Cierre (30 s)
 
-Pasar a otra hoja (la página da vuelta) y **Reiniciar** (la hoja se arruga y sale aventada). **Archivo → Guardar cuaderno** guarda todas las hojas y los snapshots.
+Pasar a otra hoja (la página da vuelta) y **Reiniciar** (la hoja se arruga y sale aventada). **Archivo → Guardar cuaderno** abre el selector de archivos y guarda todas las hojas y los snapshots en la carpeta que se elija.
 
 ## Si algo falla
 
 | Falla | Qué hacer |
 |---|---|
 | Qwen tarda demasiado | Usar la pestaña Rápidas, que da los mismos números al instante |
-| La foto no se lee bien | Más luz o la linterna, y la hoja completa en la toma. También se puede escribir el circuito en Netlist |
+| La foto no se lee bien | Cuaderno sobre la mesa, sin sombra del celular y con la hoja completa en la toma. También se puede escribir el circuito en Netlist |
 | No suena la voz | Revisar el botón de bocina del Taller. El texto queda en el chat de todos modos |
 | OpenCode no se conecta | Volver a darle a **Iniciar servidor MCP en vivo** después de abrir µSim |
