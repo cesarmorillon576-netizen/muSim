@@ -1032,7 +1032,8 @@ impl Lienzo {
             }
             let corriente = e.cables.get(i).copied().unwrap_or(0.0);
             let vivo = corriente.abs() > 1e-6;
-            let corriente = suave(&ctx, ui.id().with(("i_cable", a, b)), corriente.abs());
+            let signo = if corriente < 0.0 { -1.0 } else { 1.0 };
+            let corriente = suave(&ctx, ui.id().with(("i_cable", a, b)), corriente.abs()) * signo;
             let brillo = ctx.animate_bool_with_time(
                 ui.id().with(("cable", a, b)),
                 vivo && dibujado >= largo,
@@ -1088,11 +1089,11 @@ impl Lienzo {
                 let separacion = 34.0 * z;
                 let f = cuadro(ahora);
                 let fase = self.fases.entry(i).or_insert(0.0);
-                *fase = (*fase + dt_flechas * velocidad / z.max(0.01)).rem_euclid(34.0 * 1000.0);
+                *fase = (*fase + dt_flechas * velocidad * signo as f32 / z.max(0.01)).rem_euclid(34.0 * 1000.0);
                 let mut d = fase.rem_euclid(34.0) * z;
                 let mut n = 0u32;
                 while d < largo {
-                    let t = if corriente > 0.0 { d } else { largo - d };
+                    let t = d;
                     let borde = (t.min(largo - t) / (14.0 * z)).clamp(0.0, 1.0) * brillo;
                     if borde > 0.05 {
                         let p = por_ruta(&ruta, t);

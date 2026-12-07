@@ -57,12 +57,13 @@ impl App {
             };
             let herramienta = (pedido["method"] == "tools/call").then(|| pedido["params"]["name"].as_str().unwrap_or("").to_string());
             let antes = self.netlist.clone();
+            let hojas = (self.hoja_actual, (0..self.hojas.len()).map(|k| self.resumen_de_hoja(k)).collect());
             let mut mesa = mcp::Mesa {
                 circuito: std::mem::take(&mut self.circuito),
                 snapshots: Some(self.snapshots.iter().map(|(n, c)| (n.clone(), c.netlist().texto)).collect()),
                 dominio: None,
                 snapshot_nuevo: false,
-                hojas: Some((self.hoja_actual, (0..self.hojas.len()).map(|k| self.resumen_de_hoja(k)).collect())),
+                hojas: Some(hojas),
                 ir_a_hoja: None,
             };
             let respuesta = mcp::responder(&mut mesa, &pedido);
@@ -81,6 +82,9 @@ impl App {
                 if matches!(nombre.as_str(), "abrir_circuito" | "escribir_netlist") {
                     self.lienzo.reiniciar();
                 }
+                if nombre == "acomodar_circuito" {
+                    self.lienzo.encuadrar_todo();
+                }
                 self.sincronizar();
                 let cambio_dominio = mesa.dominio.is_some();
                 if let Some((d, f)) = mesa.dominio {
@@ -94,7 +98,7 @@ impl App {
                     }
                     self.elegir_dominio(d, self.reloj as f32);
                 }
-                let marca = if self.netlist != antes { "Edición" } else if cambio_dominio { "Dominio" } else { "Consulta" };
+                let marca = if mesa.ir_a_hoja.is_some() { "Hoja" } else if self.netlist != antes { "Edición" } else if cambio_dominio { "Dominio" } else { "Consulta" };
                 self.aviso_mcp = Some((marca.into(), self.reloj));
             }
             let _ = tx.send(respuesta.map(|v| v.to_string()));

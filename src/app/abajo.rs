@@ -273,9 +273,9 @@ impl App {
             ui.add_space(12.0);
             let nota = if self.osc_tiempo {
                 match &self.tran {
-                    Some(tr) if tr.sonda.is_some() => format!("Voltaje en la sonda durante {} al encender", segundos(tr.duracion)),
+                    Some(tr) if tr.sonda.is_some() => format!("Voltaje en la sonda, en vivo. t = {}", segundos(self.t_osc)),
                     Some(_) => "Pon la sonda con clic derecho en una patita".into(),
-                    None if self.simulando => "Sin capacitores ni bobinas no cambia con el tiempo".into(),
+                    None if self.simulando => "Sin capacitores ni bobinas el voltaje se queda constante".into(),
                     None => "Dale a Simular para verlo".into(),
                 }
             } else {
@@ -292,7 +292,6 @@ impl App {
         });
         let alto = (ui.available_height() - 10.0).max(80.0);
         let tiempo = self.osc_tiempo;
-        let ahora = ui.input(|i| i.time);
         egui::Frame::new()
             .fill(estilo::PAPEL_CLARO)
             .stroke(egui::Stroke::new(2.0, estilo::TINTA))
@@ -301,33 +300,83 @@ impl App {
             .outer_margin(egui::Margin { left: 0, right: 8, top: 0, bottom: 6 })
             .show(ui, |ui| {
                 if tiempo {
-                    let Some((tr, k)) = self.tran.as_ref().and_then(|tr| Some((tr, tr.sonda?))) else {
-                        ui.allocate_space(Vec2::new(ui.available_width(), alto - 14.0));
+                    let Some(tr) = self.tran.as_ref().filter(|tr| tr.sonda.is_some()) else {
+                        let constante = (self.simulando && self.tran.is_none() && !self.nodo.is_empty())
+                            .then(|| self.estado_previo.iter().find(|(n, _)| *n == self.nodo).map_or(0.0, |(_, v)| *v));
+                        match constante {
+                            Some(v) => {
+                                Plot::new(("constante", self.vista_osc))
+                                    .height(alto - 14.0)
+                                    .show_background(false)
+                                    .x_axis_label("ms")
+                                    .y_axis_label("volts")
+                                    .include_y(0.0)
+                                    .include_y(if v.abs() < 1e-3 { 1.0 } else { v * 1.2 })
+                                    .include_x(0.0)
+                                    .include_x(10.0)
+                                    .grid_spacing(egui::Rangef::new(14.0, 160.0))
+                                    .allow_scroll(false)
+                                    .show(ui, |plot| {
+                                        plot.line(Line::new(PlotPoints::from(vec![[0.0, v], [10.0, v]])).color(estilo::PLUMA_AZUL).width(2.5).name(format!("{} V", ia::formato(v))));
+                                    });
+                            }
+                            None => {
+                                ui.allocate_ui(Vec2::new(ui.available_width(), alto - 14.0), |ui| {
+                                    ui.centered_and_justified(|ui| {
+                                        ui.label(egui::RichText::new("Dale a Simular y pon la sonda para ver la gráfica").size(20.0).color(estilo::TINTA_SUAVE));
+                                    });
+                                });
+                            }
+                        }
                         return;
                     };
-                    let curva = Line::new(PlotPoints::from(
-                        tr.serie.tiempo.iter().zip(&tr.serie.valores[k]).map(|(t, v)| [t * 1e3, *v]).collect::<Vec<_>>(),
-                    ))
-                    .color(estilo::PLUMA_AZUL)
-                    .width(2.5)
-                    .name("V(sonda)");
-                    let cursor = tr.inicio.map(|i| ((ahora - i) / REPRODUCCION).min(1.0) * tr.duracion * 1e3);
-                    let (bajo, alto_v) = tr.serie.valores[k].iter().fold((0.0f64, 0.0f64), |(a, b), v| (a.min(*v), b.max(*v)));
+                    let fin = self.t_osc * 1e3;
+                    let ancho = self.osc_ancho.unwrap_or(2.0 * tr.duracion * 1e3).max(1e-6);
+                    let (x0, x1) = if fin < ancho { (0.0, ancho) } else { (fin - ancho, fin) };
+                    let visibles: Vec<[f64; 2]> = self.historia.iter().copied().filter(|p| p[0] >= x0).collect();
+                    let (bajo, alto_v) = visibles.iter().fold((0.0f64, 0.0f64), |(a, b), p| (a.min(p[1]), b.max(p[1])));
+                    let alto_v = if alto_v - bajo < 1e-3 { bajo + 1.0 } else { alto_v };
+                    let (centro, mitad) = ((alto_v + bajo) / 2.0, (alto_v - bajo) / 2.0 * 1.15 / self.osc_escala);
+                    let en_segundos = ancho >= 2000.0;
+                    let curva = Line::new(PlotPoints::from(visibles)).color(estilo::PLUMA_AZUL).width(2.5).name("V(sonda)");
+                    let mut rueda = (0.0f32, false);
+                    let mut reiniciar = false;
                     Plot::new("tiempo")
                         .height(alto - 14.0)
                         .show_background(false)
-                        .x_axis_label("ms")
-                        .y_axis_label("V")
-                        .include_y(0.0)
-                        .include_y(if alto_v - bajo < 1e-3 { 1.0 } else { 0.0 })
+                        .x_axis_label(if en_segundos { "s" } else { "ms" })
+                        .x_axis_formatter(move |marca, _| {
+                            let v = if en_segundos { marca.value / 1e3 } else { marca.value };
+                            let texto = format!("{v:.3}");
+                            texto.trim_end_matches('0').trim_end_matches('.').to_string()
+                        })
+                        .y_axis_label("volts")
                         .grid_spacing(egui::Rangef::new(14.0, 160.0))
                         .allow_scroll(false)
+                        .allow_zoom(false)
+                        .allow_drag(false)
+                        .allow_double_click_reset(false)
                         .show(ui, |plot| {
-                            plot.line(curva);
-                            if let Some(x) = cursor {
-                                plot.vline(VLine::new(x).color(estilo::ROJO).width(2.0));
+                            plot.set_plot_bounds(egui_plot::PlotBounds::from_min_max([x0, centro - mitad], [x1, centro + mitad]));
+                            if plot.response().hovered() {
+                                rueda = plot.ctx().input(|i| (i.smooth_scroll_delta.y + i.smooth_scroll_delta.x, i.modifiers.shift));
                             }
+                            reiniciar = plot.response().double_clicked();
+                            plot.line(curva);
+                            plot.vline(VLine::new(fin).color(estilo::ROJO).width(2.0));
                         });
+                    if rueda.0 != 0.0 {
+                        let f = f64::from((rueda.0 * 0.004).exp());
+                        if rueda.1 {
+                            self.osc_escala = (self.osc_escala * f).clamp(0.05, 1000.0);
+                        } else {
+                            self.osc_ancho = Some((ancho / f).clamp(tr.duracion * 1e-3, 20.0 * tr.duracion * 1e3));
+                        }
+                    }
+                    if reiniciar {
+                        self.osc_ancho = None;
+                        self.osc_escala = 1.0;
+                    }
                     return;
                 }
                 if self.puntos.is_empty() {
@@ -344,14 +393,16 @@ impl App {
                 .color(estilo::PLUMA_AZUL)
                 .width(2.5)
                 .name(format!("V({})", self.nodo));
-                Plot::new("bode")
+                Plot::new(("bode", self.vista_osc))
                     .height(alto - 14.0)
                     .show_background(false)
                     .x_axis_label("Frecuencia")
                     .y_axis_label("dB")
                     .x_axis_formatter(|marca, _| hz(10f64.powf(marca.value)))
+                    .grid_spacing(egui::Rangef::new(14.0, 160.0))
                     .allow_scroll(false)
                     .show(ui, |plot| {
+                        acercar(plot);
                         plot.line(curva);
                         if let Some(f) = self.corte {
                             plot.vline(VLine::new(f.log10()).color(estilo::ROJO).width(2.0).name("−3 dB"));
@@ -461,4 +512,15 @@ pub(super) fn senal_de(texto: &str, circuito: &Circuito) -> Option<(bool, String
         .split(|c: char| !c.is_alphanumeric())
         .find(|t| circuito.componentes.iter().any(|c| c.nombre == *t && !matches!(c.tipo, Tipo::Nodo | Tipo::Tierra)))
         .map(|n| (false, n.to_string()))
+}
+
+fn acercar(plot: &mut egui_plot::PlotUi) {
+    if !plot.response().hovered() {
+        return;
+    }
+    let (rueda, mayus) = plot.ctx().input(|i| (i.smooth_scroll_delta.y + i.smooth_scroll_delta.x, i.modifiers.shift));
+    if rueda != 0.0 {
+        let f = (rueda * 0.004).exp();
+        plot.zoom_bounds_around_hovered(if mayus { Vec2::new(1.0, f) } else { Vec2::new(f, 1.0) });
+    }
 }

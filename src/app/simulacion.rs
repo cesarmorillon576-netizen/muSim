@@ -105,6 +105,37 @@ impl App {
         self.aplicar_medicion(c.tran, c.op, c.revisiones);
     }
 
+    pub(super) fn avanzar_osc(&mut self, ahora: f64) {
+        if !self.simulando || self.nodo != self.nodo_osc {
+            self.historia.clear();
+            self.t_local = None;
+            self.nodo_osc = self.nodo.clone();
+            if !self.simulando {
+                self.t_osc = 0.0;
+            }
+        }
+        let periodo = self.periodo_senoidal();
+        let Some(tr) = &self.tran else { return };
+        let (Some(k), Some(inicio)) = (tr.sonda, tr.inicio) else { return };
+        let actual = ((ahora - inicio) / REPRODUCCION * tr.duracion).max(0.0);
+        let previo = self.t_local.unwrap_or(0.0).min(actual);
+        let valor = |t: f64| tr.serie.en(k, tr.plegar(t, periodo));
+        if self.t_local.is_none() {
+            self.historia.push([self.t_osc * 1e3, valor(0.0)]);
+        }
+        let n = (((actual - previo) / (tr.duracion / 500.0)).ceil() as usize).clamp(1, 400);
+        for j in 1..=n {
+            let t = previo + (actual - previo) * j as f64 / n as f64;
+            self.historia.push([(self.t_osc + t - previo) * 1e3, valor(t)]);
+        }
+        self.t_osc += actual - previo;
+        self.t_local = Some(actual);
+        let corte = (self.t_osc - 3.0 * tr.duracion) * 1e3;
+        if self.historia.first().is_some_and(|p| p[0] < corte) {
+            self.historia.retain(|p| p[0] >= corte);
+        }
+    }
+
     pub(super) fn necesita_frecuencia(&self) -> bool {
         !self.osc_tiempo && (self.osc_ventana || (self.ver_abajo && self.abajo == Abajo::Osciloscopio))
     }
@@ -143,6 +174,8 @@ impl App {
 
     fn aplicar_medicion(&mut self, tran: Option<Tran>, op: Result<spice::Operacion, String>, revisiones: Result<Vec<spice::Revision>, String>) {
         self.tran = tran;
+        self.t_local = None;
+        self.vista_osc = self.vista_osc.wrapping_add(1);
         let op = match op {
             Ok(op) => op,
             Err(e) => {

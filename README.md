@@ -42,7 +42,9 @@ flowchart LR
     Q -- usa --> H[Herramientas]
     H -- netlist nueva --> L
     Q --> E[Explicación]
-    E --> T[Voz]
+    E --> T[Voz<br/>Pocket TTS]
+    O[Otra IA<br/>OpenCode, Codex] -- MCP --> H
+    H -- simula con --> S
     N --> R[Reporte Markdown<br/>+ Mermaid]
 ```
 
@@ -54,6 +56,7 @@ El diseño completo está en [`docs/diseño.md`](docs/diseño.md).
 - Piezas dibujadas a mano que se mueven como trazos de pluma.
 - Biblioteca por categorías: pasivos, fuentes, semiconductores, interruptores y protección, medición y lógica.
 - Modos de mover, seleccionar con recuadro y borrar.
+- El botón de acomodar, junto a los modos del lienzo, reacomoda la hoja: las piezas se deslizan a su lugar y cada nodo queda con sus cables sin encimarse con otros.
 - Doble clic en un cable le pone un nodo para sacar otro cable. Al dibujar un cable también se puede terminar en medio de otro. Borrar un nodo con dos cables los une en uno.
 - Si sueltas una pieza sobre una patita o un cable, se conecta sola.
 - Deshacer y rehacer con animación de borrador y pluma.
@@ -69,7 +72,7 @@ El diseño completo está en [`docs/diseño.md`](docs/diseño.md).
 
 **Simulación**
 - Voltajes, corrientes y aviso de qué componente se quema.
-- Osciloscopio en el tiempo y en frecuencia, abajo o en una ventana flotante.
+- Osciloscopio en el tiempo y en frecuencia, abajo o en una ventana flotante. La rueda del mouse acerca el tiempo, Shift con la rueda acerca el voltaje, se arrastra para moverse y doble clic regresa a la vista completa. Mientras se simula el tiempo sigue corriendo como en un osciloscopio real, al abrir o cerrar un interruptor la gráfica continúa sin reiniciarse, y al cambiar de hoja se pausa.
 - Fusibles que se funden, focos y capacitores que se queman, electrolíticos al revés y aviso si un instrumento está mal conectado.
 
 **Dominios**
@@ -111,7 +114,7 @@ Las mismas herramientas se pueden usar desde otro cliente de IA, como OpenCode o
 
 El servidor en vivo solo escucha en la propia computadora.
 
-Además de las herramientas de Qwen, el servidor tiene `lista_de_circuitos`, `abrir_circuito`, `escribir_netlist`, `ver_circuito`, `tomar_snapshot`, `ver_hojas`, `cambiar_hoja` y `guardar_circuito`. En vivo, `comparar_con_snapshot` usa los snapshots de la ventana. Aparte, usa los circuitos guardados.
+Además de las herramientas de Qwen, el servidor tiene `lista_de_circuitos`, `abrir_circuito`, `escribir_netlist`, `ver_circuito`, `acomodar_circuito`, `tomar_snapshot`, `ver_hojas`, `cambiar_hoja` y `guardar_circuito`. En vivo, `comparar_con_snapshot` usa los snapshots de la ventana. Aparte, usa los circuitos guardados.
 
 ## Estructura
 

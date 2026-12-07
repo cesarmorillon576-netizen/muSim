@@ -29,11 +29,15 @@ voltaje o corriente llegue a un número, usa ajustar_valor. Si piden ver el circ
 fasores, usa cambiar_dominio. Si preguntan qué cambió respecto a un snapshot, usa \
 comparar_con_snapshot. Para cambiar el corte de un filtro usa \
 ajustar_pasa_bajos. No cambies nada que no te pidan. Para agregar un componente usa \
-agregar_componente. No puedes quitar ni mover componentes o cables. Si te piden eso, no uses \
+agregar_componente y para quitarlo quitar_componente. Para abrir o cerrar un interruptor usa \
+cambiar_valor con abierto o cerrado. No puedes mover componentes ni cables. Si te piden eso, no uses \
 herramientas y responde que eso se hace a mano en el lienzo. Cuando termines, responde en una o dos frases en \
 español con los números que te dieron las herramientas.";
 
 pub fn mapa(netlist: &str) -> String {
+    let mut vistos: Vec<String> = Vec::new();
+    let partes: Vec<Vec<&str>> = netlist.lines().map(|l| l.split_whitespace().collect()).collect();
+    let linea_de = |n: String| partes.iter().find(|p| p.first().is_some_and(|x| x.eq_ignore_ascii_case(&n)) && p.len() >= 4).cloned();
     let componentes: Vec<Value> = netlist
         .lines()
         .filter_map(|l| {
@@ -42,6 +46,30 @@ pub fn mapa(netlist: &str) -> String {
                 return None;
             }
             let nombre = p[0];
+            let propio = herramientas::amable(nombre);
+            if vistos.contains(&propio.to_uppercase()) {
+                return None;
+            }
+            vistos.push(propio.to_uppercase());
+            let nt = |x: &str| if x == "0" { "tierra".to_string() } else { x.to_string() };
+            let grande_propio = propio.to_uppercase();
+            if grande_propio.starts_with("RV") && nombre.to_uppercase().ends_with(['A', 'B']) {
+                let (a, b) = (linea_de(format!("{propio}A"))?, linea_de(format!("{propio}B"))?);
+                let (va, vb) = (spice::valor(a[3]).unwrap_or(0.0), spice::valor(b[3]).unwrap_or(0.0));
+                let total = va + vb;
+                let giro = if total > 0.0 { (vb / total * 100.0).round() } else { 50.0 };
+                return Some(json!({ "nombre": propio, "es": "potenciómetro", "valor": format!("{} Ω al {giro}%", formato(total)), "nodos": { "extremo": nt(a[1]), "otro extremo": nt(b[2]), "cursor": nt(a[2]) }, "se_puede_cambiar": true }));
+            }
+            if grande_propio.starts_with('K') && nombre.to_uppercase().starts_with("RK") {
+                let s_ = linea_de(format!("S{propio}"))?;
+                let activa = s_.get(5).map(|m| m.trim_start_matches(|c: char| c.is_ascii_alphabetic()).replace('_', ".")).unwrap_or_default();
+                return Some(json!({ "nombre": propio, "es": "relé", "valor": format!("se activa con {activa} V"), "nodos": { "bobina +": nt(p[1]), "bobina -": nt(p[2]), "contacto": [nt(s_[1]), nt(s_[2])] }, "se_puede_cambiar": true }));
+            }
+            if grande_propio.starts_with('T') && nombre.to_uppercase().starts_with("RT") {
+                let (lp, rs, ls) = (linea_de(format!("L{propio}P"))?, linea_de(format!("R{propio}S"))?, linea_de(format!("L{propio}S"))?);
+                let relacion = spice::valor(ls[3]).filter(|l| *l > 0.0).map(|l| 1.0 / l.sqrt()).unwrap_or(1.0);
+                return Some(json!({ "nombre": propio, "es": "transformador", "valor": format!("{}:1", formato(relacion)), "nodos": { "primario": [nt(p[1]), nt(lp[2])], "secundario": [nt(rs[1]), nt(ls[2])] }, "se_puede_cambiar": true }));
+            }
             let n = |k: usize| if p[k] == "0" { "tierra".to_string() } else { p[k].to_string() };
             let grande = nombre.to_ascii_uppercase();
             let modelo = p[3].to_ascii_uppercase();
@@ -82,7 +110,8 @@ pub fn mapa(netlist: &str) -> String {
                 }),
                 _ => return None,
             };
-            let mut c = json!({ "nombre": nombre, "es": que, "valor": valor, "nodos": nodos, "se_puede_cambiar": valor_actual(netlist, nombre).is_some() });
+            let especial = herramientas::cambiar_especial(netlist, &propio, "1").is_some();
+            let mut c = json!({ "nombre": propio, "es": que, "valor": valor, "nodos": nodos, "se_puede_cambiar": especial || valor_actual(netlist, nombre).is_some() });
             if let Some(limite) = limite {
                 c["aguanta"] = json!(limite);
             }
@@ -217,18 +246,24 @@ impl Drop for Servidor {
 }
 
 pub fn pedir(netlist: &str, peticion: &str, snapshots: &[(String, String)]) -> Result<Respuesta, String> {
-    let _servidor = Servidor::asegurar()?;
+    {
+        static SERVIDOR: std::sync::Mutex<Option<Servidor>> = std::sync::Mutex::new(None);
+        let mut guardado = SERVIDOR.lock().map_err(|_| "no pude revisar Ollama".to_string())?;
+        if guardado.is_none() || !Servidor::responde() {
+            *guardado = Some(Servidor::asegurar()?);
+        }
+    }
     let agente = ureq::AgentBuilder::new()
         .timeout(Duration::from_secs(600))
         .build();
-    let respuesta = conversar_con(netlist, peticion, snapshots, |mensajes| {
+    conversar_con(netlist, peticion, snapshots, |mensajes| {
         let cuerpo = json!({
             "model": modelo(),
             "messages": mensajes,
             "tools": herramientas(netlist, !snapshots.is_empty()),
             "stream": false,
             "think": false,
-            "keep_alive": "2m",
+            "keep_alive": "10m",
             "options": { "num_ctx": 4096, "num_thread": 3, "temperature": 0.2 }
         });
         let v: Value = agente
@@ -238,11 +273,7 @@ pub fn pedir(netlist: &str, peticion: &str, snapshots: &[(String, String)]) -> R
             .into_json()
             .map_err(|e| format!("respuesta de Ollama ilegible: {e}"))?;
         Ok(v["message"].clone())
-    });
-    let _ = agente
-        .post(&format!("{URL}/api/generate"))
-        .send_json(json!({ "model": modelo(), "keep_alive": 0 }));
-    respuesta
+    })
 }
 
 #[cfg(test)]
@@ -383,8 +414,14 @@ mod tests {
         assert!(cambiar_valor(interruptor, "RSW1", "1m").is_err());
         assert!(cambiar_valor(interruptor, "RV1A", "1k").is_err());
         let m: Value = serde_json::from_str(&mapa(interruptor)).unwrap();
-        assert_eq!(m[1]["se_puede_cambiar"], false);
-        assert_eq!(m[4]["nodos"]["entrada +"], "b");
+        assert_eq!(m[1]["nombre"], "SW1");
+        assert_eq!(m[1]["se_puede_cambiar"], true);
+        assert_eq!(m[2]["nombre"], "RV1");
+        assert_eq!(m[2]["es"], "potenciómetro");
+        assert_eq!(m[2]["valor"], "10k Ω al 50%");
+        assert_eq!(m[3]["nombre"], "U1");
+        assert_eq!(m[3]["nodos"]["entrada +"], "b");
+        assert_eq!(m.as_array().unwrap().len(), 4);
         assert!(ajustar_valor(divisor, "R2", "V(b)", 50.0).is_err());
         assert!(calcular_rc(divisor, 500.0).is_err());
         assert!(!herramientas(divisor, false).to_string().contains("pasa_bajos"));

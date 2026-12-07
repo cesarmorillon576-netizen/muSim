@@ -29,6 +29,7 @@ impl App {
                 self.hojas.remove(k);
                 let nueva = k.min(self.hojas.len() - 1);
                 let hoja = std::mem::take(&mut self.hojas[nueva]);
+                self.poner_medidas(hoja.medidas.unwrap_or_default());
                 self.circuito = hoja.circuito;
                 self.historial = hoja.historial;
                 self.futuro = hoja.futuro;
@@ -36,10 +37,11 @@ impl App {
                 self.hojas_marcadas.clear();
                 self.cargar_dominio(hoja.dominio, hoja.frecuencia);
                 self.lienzo.reiniciar_sin_animar();
+                self.poner_vista(hoja.vista);
                 self.restaurando = true;
                 self.sincronizar();
                 self.restaurando = false;
-                self.poner_vista(hoja.vista);
+                self.analizar();
             }
         }
     }
@@ -63,7 +65,9 @@ impl App {
         if k == self.hoja_actual {
             return;
         }
+        let medidas = self.guardar_medidas();
         let actual = Hoja {
+            medidas: Some(medidas),
             circuito: std::mem::take(&mut self.circuito),
             historial: std::mem::take(&mut self.historial),
             futuro: std::mem::take(&mut self.futuro),
@@ -76,16 +80,61 @@ impl App {
             self.hojas.push(Hoja::default());
         }
         let nueva = std::mem::take(&mut self.hojas[k]);
+        self.poner_medidas(nueva.medidas.unwrap_or_default());
         self.circuito = nueva.circuito;
         self.historial = nueva.historial;
         self.futuro = nueva.futuro;
         self.hoja_actual = k;
         self.cargar_dominio(nueva.dominio, nueva.frecuencia);
         self.lienzo.reiniciar_sin_animar();
+        self.poner_vista(nueva.vista);
         self.restaurando = true;
         self.sincronizar();
         self.restaurando = false;
-        self.poner_vista(nueva.vista);
+        self.analizar();
+    }
+
+    fn guardar_medidas(&mut self) -> Medidas {
+        Medidas {
+            tran: self.tran.take(),
+            cables: std::mem::take(&mut self.cables),
+            corrientes: std::mem::take(&mut self.corrientes),
+            lecturas: std::mem::take(&mut self.lecturas),
+            quemados: std::mem::take(&mut self.quemados),
+            valores: std::mem::take(&mut self.valores),
+            puntos: std::mem::take(&mut self.puntos),
+            corte: self.corte.take(),
+            clave: if self.calculando.is_some() { String::new() } else { std::mem::take(&mut self.clave_analisis) },
+            estado_previo: std::mem::take(&mut self.estado_previo),
+            mensaje: std::mem::take(&mut self.mensaje),
+            historia: std::mem::take(&mut self.historia),
+            t_osc: std::mem::take(&mut self.t_osc),
+            t_local: self.t_local.take(),
+            nodo_osc: std::mem::take(&mut self.nodo_osc),
+            salida: self.reloj,
+        }
+    }
+
+    fn poner_medidas(&mut self, mut m: Medidas) {
+        if let Some(i) = m.tran.as_mut().and_then(|t| t.inicio.as_mut()) {
+            *i += self.reloj - m.salida;
+        }
+        self.calculando = None;
+        self.tran = m.tran;
+        self.cables = m.cables;
+        self.corrientes = m.corrientes;
+        self.lecturas = m.lecturas;
+        self.quemados = m.quemados;
+        self.valores = m.valores;
+        self.puntos = m.puntos;
+        self.corte = m.corte;
+        self.clave_analisis = m.clave;
+        self.estado_previo = m.estado_previo;
+        self.mensaje = m.mensaje;
+        self.historia = m.historia;
+        self.t_osc = m.t_osc;
+        self.t_local = m.t_local;
+        self.nodo_osc = m.nodo_osc;
     }
 
     fn vista(&self) -> Vista {
@@ -98,7 +147,6 @@ impl App {
         self.osc_tiempo = v.osc_tiempo;
         self.osc_ventana = v.osc_ventana;
         self.simulando = v.simulando;
-        self.analizar();
     }
 
     pub(super) fn restaurar(&mut self, c: Circuito, texto: &'static str, adelante: bool) {

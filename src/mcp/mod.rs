@@ -42,6 +42,7 @@ fn propias() -> Vec<Value> {
             json!({ "hoja": { "type": "integer", "description": "Número de hoja, empezando en 1" } }),
             &["hoja"],
         ),
+        herramienta("acomodar_circuito", "Reacomoda las piezas y los cables del lienzo para que se lea mejor, sin cambiar el circuito. Úsala después de agregar varias piezas.", json!({}), &[]),
         herramienta("tomar_snapshot", "Guarda el circuito actual como snapshot para compararlo después con comparar_con_snapshot.", json!({}), &[]),
         herramienta(
             "guardar_circuito",
@@ -84,7 +85,11 @@ impl Mesa {
                 Ok(if nombres.is_empty() { "No hay circuitos guardados".into() } else { nombres.join("\n") })
             }
             "abrir_circuito" => {
-                let ruta = carpeta().join(format!("{}.json", texto("nombre")));
+                let nombre = texto("nombre");
+                if nombre.is_empty() || nombre.contains(['/', '\\']) || nombre.contains("..") {
+                    return Err("el nombre no puede llevar carpetas. Usa lista_de_circuitos".into());
+                }
+                let ruta = carpeta().join(format!("{nombre}.json"));
                 let leido = std::fs::read_to_string(&ruta)
                     .map_err(|_| format!("no encuentro {}. Usa lista_de_circuitos", ruta.display()))?;
                 let valor: Value = serde_json::from_str(&leido).map_err(|e| e.to_string())?;
@@ -105,6 +110,10 @@ impl Mesa {
                 let k = (n - 1).min(hojas.len());
                 self.ir_a_hoja = Some(k);
                 Ok(if k == hojas.len() { format!("Abrí la hoja {} en blanco", k + 1) } else { format!("Pasé a la hoja {}", k + 1) })
+            }
+            "acomodar_circuito" => {
+                self.circuito = self.circuito.acomodado().ok_or("no pude acomodar este circuito")?;
+                Ok("Listo, el circuito quedó reacomodado".into())
             }
             "tomar_snapshot" => {
                 let netlist = self.circuito.netlist().texto;

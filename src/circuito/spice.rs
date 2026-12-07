@@ -224,7 +224,7 @@ pub fn simular(netlist: &str, nodo: &str) -> Result<Vec<[f64; 2]>, String> {
     }
     let (log, datos) = ejecutar(netlist, |dir| {
         format!(
-            "ac dec 100 1 1meg\nwrdata {} vdb({nodo})",
+            "ac dec 100 1 1meg\nwrdata {} vm({nodo})",
             dir.join("datos.txt").display()
         )
     })?;
@@ -232,7 +232,9 @@ pub fn simular(netlist: &str, nodo: &str) -> Result<Vec<[f64; 2]>, String> {
         .lines()
         .filter_map(|l| {
             let mut columnas = l.split_whitespace().map(|x| x.parse::<f64>());
-            Some([columnas.next()?.ok()?, columnas.next()?.ok()?])
+            let f = columnas.next()?.ok()?;
+            let magnitud: f64 = columnas.next()?.ok()?;
+            Some([f, 20.0 * magnitud.abs().max(1e-12).log10()])
         })
         .collect();
     if puntos.is_empty() {

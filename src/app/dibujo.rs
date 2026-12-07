@@ -7,18 +7,19 @@ impl App {
         let ahora = ui.input(|i| i.time);
         let mut reloj = None;
         let mut en_vivo: Option<(Vec<f64>, HashMap<String, f64>)> = None;
+        let periodo = self.periodo_senoidal();
         if let Some(tr) = &mut self.tran {
-            let inicio = *tr.inicio.get_or_insert(ahora);
-            let avance = (ahora - inicio) / REPRODUCCION;
-            if avance < 1.0 {
-                let t = avance * tr.duracion;
+            tr.inicio.get_or_insert(ahora);
+            if let Some((t, primera)) = tr.momento(ahora, periodo) {
                 let cables = (0..tr.ncables).map(|k| tr.serie.en(k, t)).collect();
                 let mut corrientes = self.corrientes.clone();
                 for (k, nombre) in tr.comps.iter().enumerate() {
                     corrientes.insert(nombre.clone(), tr.serie.en(tr.ncables + k, t));
                 }
                 en_vivo = Some((cables, corrientes));
-                reloj = Some((t, avance));
+                if primera {
+                    reloj = Some((t, t / tr.duracion));
+                }
                 ui.ctx().request_repaint_after(Duration::from_millis(33));
             }
         }
@@ -247,7 +248,7 @@ impl App {
         let centro_visible = (rect.left() + corrido_visible + derecha_libre) / 2.0;
         self.flotantes = vec![
             Rect::from_min_size(Pos2::new(rect.left() + 26.0 + corrido_visible, rect.center().y - 28.0), Vec2::new(42.0, 64.0)),
-            Rect::from_min_size(Pos2::new(centro_visible - 70.0, rect.top() + 6.0), Vec2::new(150.0, 54.0)),
+            Rect::from_min_size(Pos2::new(centro_visible - 94.0, rect.top() + 6.0), Vec2::new(198.0, 54.0)),
             Rect::from_min_size(Pos2::new(centro_visible - (self.hojas.len() + 1) as f32 * 25.0 - 8.0, rect.bottom() - 64.0), Vec2::new((self.hojas.len() + 1) as f32 * 52.0 + 16.0, 52.0)),
             Rect::from_center_size(Pos2::new(rect.center().x, rect.bottom() - 12.0), Vec2::new(56.0, 26.0)),
             Rect::from_min_max(rect.right_bottom() - Vec2::new(440.0, 96.0), rect.right_bottom()),
@@ -342,8 +343,8 @@ impl App {
         }
         ui.scope_builder(
             egui::UiBuilder::new().max_rect(Rect::from_min_size(
-                Pos2::new((rect.left() + corrido + derecha_libre) / 2.0 - 64.0, rect.top() + 12.0),
-                Vec2::new(132.0, 44.0),
+                Pos2::new((rect.left() + corrido + derecha_libre) / 2.0 - 88.0, rect.top() + 12.0),
+                Vec2::new(180.0, 44.0),
             )),
             |ui| {
                 ui.horizontal(|ui| {
@@ -390,6 +391,28 @@ impl App {
                             self.lienzo.modo_seleccion = modo == 1;
                             self.lienzo.modo_borrar = modo == 2;
                         }
+                    }
+                    ui.add_space(6.0);
+                    let acomodar = estilo::boton(ui, Vec2::new(36.0, 34.0), estilo::PAPEL_CLARO, |p, r, tinta| {
+                        let c = r.center();
+                        let trazo = egui::Stroke::new(2.0, tinta);
+                        for (k, largo) in [(-6.0, 14.0), (0.0, 9.0), (6.0, 12.0)] {
+                            let y = c.y + k;
+                            p.line_segment([Pos2::new(c.x - 8.0, y), Pos2::new(c.x - 8.0 + largo, y)], trazo);
+                        }
+                        p.line_segment([Pos2::new(c.x - 10.0, c.y - 10.0), Pos2::new(c.x - 10.0, c.y + 10.0)], egui::Stroke::new(1.5, tinta));
+                        let chispa = c + Vec2::new(8.0, -7.0);
+                        for d in [Vec2::X, Vec2::Y] {
+                            p.line_segment([chispa - d * 3.5, chispa + d * 3.5], egui::Stroke::new(1.6, estilo::PLUMA_AZUL));
+                        }
+                    })
+                    .on_hover_text("Acomodar: reacomoda las piezas y los cables de esta hoja");
+                    if acomodar.clicked()
+                        && let Some(nuevo) = self.circuito.acomodado()
+                    {
+                        self.circuito = nuevo;
+                        self.lienzo.encuadrar_todo();
+                        self.sincronizar();
                     }
                 });
             },

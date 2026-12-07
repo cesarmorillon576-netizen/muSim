@@ -72,9 +72,10 @@ pub(super) fn herramientas_base() -> Value {
                     "type": "object",
                     "properties": {
                         "componente": { "type": "string", "description": "Nombre del componente, por ejemplo R1" },
-                        "valor": { "type": "string", "description": "Valor en notación SPICE, por ejemplo 3.18k o 100n" }
+                        "valor": { "type": "string", "description": "Valor en notación SPICE, por ejemplo 3.18k o 100n. Para un potenciómetro puede ser 10k 30, que es el total y el porcentaje del cursor" },
+                        "porcentaje": { "type": "number", "description": "Solo para potenciómetros, posición del cursor de 0 a 100" }
                     },
-                    "required": ["componente", "valor"]
+                    "required": ["componente"]
                 }
             }
         },
@@ -249,6 +250,62 @@ pub fn ajustar_pasa_bajos(netlist: &str, frecuencia: f64) -> Result<(String, Str
     ))
 }
 
+fn lineas_del_pot<'a>(netlist: &'a str, nombre: &str) -> Option<(Vec<&'a str>, Vec<&'a str>)> {
+    let buscar = |sufijo: &str| {
+        netlist.lines().map(|l| l.split_whitespace().collect::<Vec<_>>()).find(|p| p.len() >= 4 && p[0].eq_ignore_ascii_case(&format!("{nombre}{sufijo}")))
+    };
+    Some((buscar("A")?, buscar("B")?))
+}
+
+fn es_pot(netlist: &str, nombre: &str) -> bool {
+    nombre.to_uppercase().starts_with("RV") && lineas_del_pot(netlist, nombre).is_some()
+}
+
+pub(super) fn cambiar_pot(netlist: &str, nombre: &str, args: &Value) -> Result<(String, String), String> {
+    let (a, b) = lineas_del_pot(netlist, nombre).ok_or(format!("no existe el potenciómetro {nombre}"))?;
+    let (va, vb) = (spice::valor(a[3]).unwrap_or(0.0), spice::valor(b[3]).unwrap_or(0.0));
+    let mut total = va + vb;
+    let mut giro = if total > 0.0 { vb / total * 100.0 } else { 50.0 };
+    let texto = args["valor"].as_str().map(str::to_string).or_else(|| args["valor"].as_f64().map(formato)).unwrap_or_default();
+    let partes: Vec<&str> = texto.split_whitespace().collect();
+    let mut cambio = false;
+    for (k, parte) in partes.iter().enumerate() {
+        if let Some(p) = parte.strip_suffix('%').and_then(|p| p.parse::<f64>().ok()) {
+            giro = p;
+        } else if k == 1 && let Ok(p) = parte.parse::<f64>() {
+            giro = p;
+        } else if let Some(v) = spice::valor(parte.trim_end_matches('Ω')) {
+            total = v;
+        } else {
+            continue;
+        }
+        cambio = true;
+    }
+    if let Some(p) = args["porcentaje"].as_f64().or_else(|| args["porcentaje"].as_str().and_then(|p| p.trim_end_matches('%').parse().ok())) {
+        giro = p;
+        cambio = true;
+    }
+    if !cambio || total <= 0.0 {
+        return Err("para el potenciómetro manda el valor total, el porcentaje del cursor, o los dos, por ejemplo 10k 30".into());
+    }
+    let giro = giro.clamp(0.0, 100.0);
+    let mitad_a = formato((total * (1.0 - giro / 100.0)).max(1e-3));
+    let mitad_b = formato((total * giro / 100.0).max(1e-3));
+    let mut lineas: Vec<String> = netlist
+        .lines()
+        .map(|l| {
+            let p: Vec<&str> = l.split_whitespace().collect();
+            match p.first() {
+                Some(n) if n.eq_ignore_ascii_case(a[0]) => format!("{} {} {} {mitad_a}", p[0], p[1], p[2]),
+                Some(n) if n.eq_ignore_ascii_case(b[0]) => format!("{} {} {} {mitad_b}", p[0], p[1], p[2]),
+                _ => l.to_string(),
+            }
+        })
+        .collect();
+    lineas.push(format!("* valor {nombre} {} {}", formato(total), giro.round()));
+    Ok((lineas.join("\n"), format!("{nombre} quedó en {} al {}%", formato(total), giro.round())))
+}
+
 pub fn cambiar_valor(netlist: &str, nombre: &str, valor: &str) -> Result<String, String> {
     let valor = valor.trim().trim_end_matches(['V', 'v']).trim();
     spice::valor(valor).ok_or(format!("«{valor}» no es un valor válido"))?;
@@ -265,7 +322,7 @@ pub fn cambiar_valor(netlist: &str, nombre: &str, valor: &str) -> Result<String,
             } else if spice::valor(p[3]).is_some() && cambiable(p[0]) {
                 valor.to_string()
             } else {
-                resultado = Err(format!("{nombre} no tiene un valor que se pueda cambiar"));
+                resultado = Err(sin_valor(netlist, nombre));
                 return l.to_string();
             };
             resultado = Ok(());
@@ -284,14 +341,32 @@ pub fn cambiable(nombre: &str) -> bool {
     !["RSW", "RV", "Q", "B", "VAM", "RLP", "RF", "RK", "RT", "LT", "S", "K"].iter().any(|x| n.starts_with(x))
 }
 
-pub(super) fn quitar_componente(netlist: &str, nombre: &str) -> Result<String, String> {
-    let n = nombre.trim().to_uppercase();
-    if n.is_empty() {
-        return Err("falta el nombre del componente".into());
+pub fn amable(nombre: &str) -> String {
+    let n = nombre.trim();
+    let u = n.to_uppercase();
+    let digito_tras = |x: &str| u.starts_with(x) && u[x.len()..].starts_with(|c: char| c.is_ascii_digit());
+    let sin_final = |t: &str, finales: &[char]| t.strip_suffix(finales).unwrap_or(t).to_string();
+    if ["RSW", "RLP", "RVM", "VAM", "VIN"].iter().any(|x| digito_tras(x)) || (digito_tras("RF") && !u.ends_with(['A', 'B'])) {
+        n[1..].to_string()
+    } else if digito_tras("RV") && u.ends_with(['A', 'B']) {
+        sin_final(n, &['A', 'B', 'a', 'b'])
+    } else if digito_tras("RK") && u.ends_with('B') {
+        sin_final(&n[1..], &['B', 'b'])
+    } else if digito_tras("SK") || digito_tras("KT") {
+        n[1..].to_string()
+    } else if (digito_tras("RT") || digito_tras("LT")) && u.ends_with(['P', 'S']) {
+        sin_final(&n[1..], &['P', 'S', 'p', 's'])
+    } else if u.starts_with('B') && ["U", "AND", "NAND", "OR", "NOT"].iter().any(|x| u[1..].starts_with(x)) {
+        n[1..].to_string()
+    } else {
+        n.to_string()
     }
+}
+
+fn sin_lineas_de(netlist: &str, n: &str) -> (Vec<String>, usize) {
     let suya = |primera: &str| {
         let p = primera.to_uppercase();
-        [n.clone(), format!("R{n}"), format!("V{n}"), format!("B{n}"), format!("L{n}"), format!("K{n}")]
+        [n.to_string(), format!("R{n}"), format!("V{n}"), format!("B{n}"), format!("L{n}"), format!("K{n}"), format!("S{n}")]
             .iter()
             .any(|base| p.strip_prefix(base.as_str()).is_some_and(|resto| ["", "A", "B", "P", "S"].contains(&resto)))
     };
@@ -300,7 +375,7 @@ pub(super) fn quitar_componente(netlist: &str, nombre: &str) -> Result<String, S
     for l in netlist.lines() {
         let p: Vec<&str> = l.split_whitespace().collect();
         let es_suya = match p.as_slice() {
-            ["*", "aguanta", x, ..] | ["*", "pieza", x, ..] => x.eq_ignore_ascii_case(&n),
+            ["*", "aguanta", x, ..] | ["*", "pieza", x, ..] | ["*", "valor", x, ..] => x.eq_ignore_ascii_case(n) || suya(x),
             [primera, ..] if !primera.starts_with(['*', '.']) => suya(primera),
             _ => false,
         };
@@ -310,6 +385,15 @@ pub(super) fn quitar_componente(netlist: &str, nombre: &str) -> Result<String, S
             lineas.push(l.to_string());
         }
     }
+    (lineas, quitadas)
+}
+
+pub(super) fn quitar_componente(netlist: &str, nombre: &str) -> Result<String, String> {
+    let n = amable(nombre).to_uppercase();
+    if n.is_empty() {
+        return Err("falta el nombre del componente".into());
+    }
+    let (mut lineas, quitadas) = sin_lineas_de(netlist, &n);
     if quitadas == 0 {
         return Err(format!("no encontré {nombre} en el circuito"));
     }
@@ -317,10 +401,56 @@ pub(super) fn quitar_componente(netlist: &str, nombre: &str) -> Result<String, S
     Ok(lineas.join("\n"))
 }
 
+pub(super) fn cambiar_especial(netlist: &str, nombre: &str, valor: &str) -> Option<Result<(String, String), String>> {
+    let n = amable(nombre).to_uppercase();
+    let lineas: Vec<Vec<&str>> = netlist.lines().map(|l| l.split_whitespace().collect()).filter(|p: &Vec<&str>| !p.is_empty()).collect();
+    let linea = |nombre: String| lineas.iter().find(|p| p[0].eq_ignore_ascii_case(&nombre) && p.len() >= 3);
+    let con = |x: &str| n.starts_with(x) && n[x.len()..].starts_with(|c: char| c.is_ascii_digit());
+    let nodos: Vec<String> = if con("SW") {
+        linea(format!("R{n}")).map(|p| vec![p[1].into(), p[2].into()])?
+    } else if con("LP") {
+        linea(format!("R{n}")).map(|p| vec![p[1].into(), p[2].into()])?
+    } else if con("F") {
+        linea(format!("R{n}")).map(|p| vec![p[1].into(), p[2].into()])?
+    } else if con("IN") {
+        linea(format!("V{n}")).map(|p| vec![p[1].into()])?
+    } else if con("K") {
+        linea(format!("S{n}")).filter(|p| p.len() >= 5).map(|p| vec![p[3].into(), p[4].into(), p[1].into(), p[2].into()])?
+    } else if con("T") {
+        let a = linea(format!("R{n}P"))?;
+        let b = linea(format!("L{n}P"))?;
+        let c = linea(format!("R{n}S"))?;
+        let d = linea(format!("L{n}S"))?;
+        vec![a[1].into(), b[2].into(), c[1].into(), d[2].into()]
+    } else if con("U") {
+        let p = linea(format!("B{n}"))?;
+        let texto = p[3..].join(" ");
+        let entradas: Vec<&str> = texto.split("V(").skip(1).filter_map(|x| x.split(')').next()).collect();
+        vec![entradas.get(1)?.to_string(), entradas.first()?.to_string(), p[1].into()]
+    } else {
+        return None;
+    };
+    let amigable = format!("{n} {} {}", nodos.join(" "), valor.trim());
+    Some((|| {
+        let pieza = crate::circuito::Circuito::pieza(&amigable)?;
+        let spice = crate::circuito::Circuito::spice_de_pieza(&amigable)?;
+        let (mut lineas, _) = sin_lineas_de(netlist, &n);
+        lineas.extend(spice.lines().map(String::from));
+        lineas.push(format!("* valor {n} {}", pieza.valor));
+        Ok((lineas.join("\n"), format!("{n} quedó en {}", pieza.valor)))
+    })())
+}
+
 pub(super) fn resolver(netlist: &str, nombre: &str) -> String {
     let lineas: Vec<Vec<&str>> = netlist.lines().map(|l| l.split_whitespace().collect()).collect();
     if lineas.iter().any(|p| p.first().is_some_and(|n| n.eq_ignore_ascii_case(nombre))) {
         return nombre.to_string();
+    }
+    let propio = amable(nombre);
+    for interno in [format!("R{propio}"), format!("V{propio}"), format!("B{propio}")] {
+        if amable(&interno).eq_ignore_ascii_case(&propio) && lineas.iter().any(|p| p.first().is_some_and(|n| n.eq_ignore_ascii_case(&interno))) {
+            return interno;
+        }
     }
     let usan: Vec<&str> = lineas
         .iter()
@@ -354,9 +484,10 @@ pub(super) fn medir(netlist: &str, medida: &str) -> Result<f64, String> {
         _ => return Err(format!("«{medida}» no es una medida: usa I(nombre) o V(nodo)")),
     };
     let nombre = nombre.trim_end_matches(')');
+    let interno = if m.starts_with(['I', 'i']) { resolver(netlist, nombre) } else { nombre.to_string() };
     lista
         .iter()
-        .find(|(n, _)| n.eq_ignore_ascii_case(nombre))
+        .find(|(n, _)| n.eq_ignore_ascii_case(nombre) || n.eq_ignore_ascii_case(&interno))
         .map(|(_, v)| if m.starts_with(['I', 'i']) { v.abs() } else { *v })
         .ok_or(format!("no encuentro {medida} en el circuito"))
 }
@@ -378,10 +509,31 @@ pub(super) fn texto_de(netlist: &str, nombre: &str, v: f64) -> String {
     format!("{}{sufijo}", n.trim_end_matches('0').trim_end_matches('.'))
 }
 
+pub(super) fn resistencia_vecina(netlist: &str, nombre: &str) -> Option<String> {
+    let nombre = resolver(netlist, nombre);
+    let lineas: Vec<Vec<&str>> = netlist.lines().map(|l| l.split_whitespace().collect()).filter(|p: &Vec<&str>| p.len() >= 4).collect();
+    let suyos: Vec<&str> = lineas.iter().find(|p| p[0].eq_ignore_ascii_case(&nombre))?[1..3].iter().copied().filter(|n| *n != "0").collect();
+    lineas
+        .iter()
+        .filter(|p| !p[0].eq_ignore_ascii_case(&nombre) && p[0].to_uppercase().starts_with('R') && valor_actual(netlist, p[0]).is_some())
+        .find(|p| p[1..3].iter().any(|n| suyos.contains(n)))
+        .map(|p| p[0].to_string())
+}
+
+fn sin_valor(netlist: &str, nombre: &str) -> String {
+    match resistencia_vecina(netlist, nombre) {
+        Some(r) => format!("{} no tiene un valor que se pueda cambiar. Para protegerlo usa evitar_que_se_queme con cambiar {r} y proteger {}", amable(nombre), amable(nombre)),
+        None => format!("{} no tiene un valor que se pueda cambiar. Usa un componente que en el mapa tenga se_puede_cambiar en true", amable(nombre)),
+    }
+}
+
 pub fn ajustar_valor(netlist: &str, nombre: &str, medida: &str, objetivo: f64) -> Result<(String, String), String> {
-    let inicial = valor_actual(netlist, nombre).ok_or(format!(
-        "{nombre} no tiene un valor que se pueda cambiar. Usa un componente que en el mapa tenga se_puede_cambiar en true"
-    ))?;
+    if valor_actual(netlist, nombre).is_none()
+        && let Some(vecina) = resistencia_vecina(netlist, nombre)
+    {
+        return ajustar_valor(netlist, &vecina, medida, objetivo);
+    }
+    let inicial = valor_actual(netlist, nombre).ok_or(sin_valor(netlist, nombre))?;
     let prueba = |v: f64| -> Result<f64, String> { medir(&cambiar_valor(netlist, nombre, &texto_de(netlist, nombre, v))?, medida) };
     prueba(inicial)?;
     let puntos: Vec<f64> = (0..=48).map(|k| inicial * 10f64.powf(-3.0 + k as f64 / 8.0)).collect();
@@ -427,6 +579,7 @@ pub fn ajustar_valor(netlist: &str, nombre: &str, medida: &str, objetivo: f64) -
 }
 
 pub fn evitar_que_se_queme(netlist: &str, cambiar: &str, proteger: &str) -> Result<(String, String), String> {
+    let (cambiar, proteger) = (&resolver(netlist, cambiar), &resolver(netlist, proteger));
     let modelo = |n: &str| {
         netlist
             .lines()
@@ -441,6 +594,11 @@ pub fn evitar_que_se_queme(netlist: &str, cambiar: &str, proteger: &str) -> Resu
     if !tiene_limite(proteger) && tiene_limite(cambiar) && valor_actual(netlist, proteger).is_some() && valor_actual(netlist, cambiar).is_none() {
         return evitar_que_se_queme(netlist, proteger, cambiar);
     }
+    if valor_actual(netlist, cambiar).is_none()
+        && let Some(vecina) = resistencia_vecina(netlist, proteger).or_else(|| resistencia_vecina(netlist, cambiar))
+    {
+        return evitar_que_se_queme(netlist, &vecina, proteger);
+    }
     let linea: Vec<&str> = netlist
         .lines()
         .map(|l| l.split_whitespace().collect::<Vec<_>>())
@@ -450,15 +608,18 @@ pub fn evitar_que_se_queme(netlist: &str, cambiar: &str, proteger: &str) -> Resu
         (Some('D'), m) if m.starts_with("LED") => spice::LIMITE_LED * 0.75,
         (Some('D'), m) if m == "DIODO" => spice::LIMITE_DIODO * 0.75,
         (Some('D'), m) if m == "DIODO_1N4007" => spice::LIMITE_1N4007 * 0.75,
+        (Some('R'), _) if amable(linea[0]).to_uppercase().starts_with('F') && amable(linea[0]) != linea[0] => {
+            spice::aguante_de(netlist, linea[0]).unwrap_or(1.0) * 0.75
+        }
         (Some('R'), _) => {
             let r = spice::valor(linea[3]).ok_or("la resistencia no tiene valor")?;
             (spice::aguante_de(netlist, linea[0]).unwrap_or(spice::LIMITE_RESISTENCIA) * 0.75 / r).sqrt()
         }
-        _ => return Err(format!("{proteger} no tiene un límite que revisar. Sirve para LED, diodos y resistencias")),
+        _ => return Err(format!("{} no tiene un límite que revisar. Sirve para LED, diodos, resistencias, focos y fusibles", amable(proteger))),
     };
     let actual = medir(netlist, &format!("I({})", linea[0]))?;
     if actual <= objetivo {
-        return Err(format!("{proteger} no se quema: lleva {}A y aguanta hasta {}A", formato(actual), formato(objetivo / 0.75)));
+        return Err(format!("{} no se quema: lleva {}A y aguanta hasta {}A", amable(proteger), formato(actual), formato(objetivo / 0.75)));
     }
     let quemados = |red: &str| -> Vec<String> {
         spice::revisar(red)
@@ -469,7 +630,7 @@ pub fn evitar_que_se_queme(netlist: &str, cambiar: &str, proteger: &str) -> Resu
     for _ in 0..12 {
         let (nueva, texto) = ajustar_valor(netlist, cambiar, &format!("I({})", linea[0]), meta)?;
         let siguen = quemados(&nueva);
-        if !siguen.iter().any(|q| q.eq_ignore_ascii_case(cambiar) || q.eq_ignore_ascii_case(proteger)) {
+        if !siguen.iter().any(|q| amable(q).eq_ignore_ascii_case(&amable(cambiar)) || amable(q).eq_ignore_ascii_case(&amable(proteger))) {
             return Ok((nueva, texto));
         }
         meta *= 0.85;
@@ -580,7 +741,7 @@ pub(super) fn agregar_componente(netlist: &str, args: &Value) -> Result<(String,
         .collect();
     let usado = |n: &str| {
         nombres.iter().any(|t| {
-            let sin_letra = t.trim_start_matches(['R', 'B', 'V', 'S', 'K', 'L']);
+            let sin_letra = t.get(1..).unwrap_or_default();
             [t.as_str(), sin_letra].iter().any(|x| x.strip_prefix(n).is_some_and(|resto| matches!(resto, "" | "A" | "B" | "P" | "S")))
         })
     };
@@ -605,6 +766,22 @@ pub fn usar_herramienta(actual: &mut String, dominio: &mut Option<(String, f64)>
         "calcular_rc_pasa_bajos" => numero(&args["frecuencia_hz"])
             .ok_or("falta frecuencia_hz".to_string())
             .and_then(|f| calcular_rc(&*actual, f)),
+        "cambiar_valor" if es_pot(&*actual, &amable(args["componente"].as_str().unwrap_or(""))) => {
+            let nombre = amable(args["componente"].as_str().unwrap_or(""));
+            cambiar_pot(&*actual, &nombre, args).map(|(nueva, texto)| {
+                *actual = nueva;
+                texto
+            })
+        }
+        "cambiar_valor"
+            if cambiar_especial(&*actual, &amable(args["componente"].as_str().unwrap_or("")), "1").is_some() =>
+        {
+            let crudo = args["valor"].as_str().map(str::to_string).or_else(|| args["valor"].as_f64().map(formato)).unwrap_or_default();
+            cambiar_especial(&*actual, &amable(args["componente"].as_str().unwrap_or("")), &crudo).unwrap_or(Err("no pude cambiarlo".into())).map(|(nueva, texto)| {
+                *actual = nueva;
+                texto
+            })
+        }
         "cambiar_valor" => {
             let valor = args["valor"]
                 .as_str()
@@ -666,6 +843,10 @@ pub fn usar_herramienta(actual: &mut String, dominio: &mut Option<(String, f64)>
         let quemados: Vec<String> = revision.iter().filter(|r| r.se_quema).map(|r| format!("{} ({} y aguanta {})", r.componente, r.medida, r.limite)).collect();
         if !quemados.is_empty() {
             texto.push_str(&format!(". Ojo, con este cambio se quema: {}", quemados.join(", ")));
+            let primero = revision.iter().find(|r| r.se_quema).map(|r| r.componente.clone()).unwrap_or_default();
+            if let Some(vecina) = resistencia_vecina(&*actual, &primero) {
+                texto.push_str(&format!(". Para arreglarlo usa evitar_que_se_queme con cambiar {} y proteger {}", amable(&vecina), amable(&primero)));
+            }
         }
     }
     texto
@@ -755,6 +936,48 @@ mod quitar {
     use crate::circuito::Circuito;
 
     #[test]
+    fn si_qwen_pide_cambiar_el_led_se_usa_su_resistencia() {
+        let led = Circuito::ejemplo_led().netlist().texto;
+        let (nueva, texto) = super::evitar_que_se_queme(&led, "D1", "D1").unwrap();
+        assert!(super::medir(&nueva, "I(D1)").unwrap() < 0.02, "{texto}");
+        let (nueva, _) = super::ajustar_valor(&led, "D1", "I(D1)", 0.015).unwrap();
+        assert!((super::medir(&nueva, "I(D1)").unwrap() - 0.015).abs() < 1e-4);
+        let mut red = led.clone();
+        let error = super::usar_herramienta(&mut red, &mut None, &[], "cambiar_valor", &serde_json::json!({ "componente": "D1", "valor": "0.24" }));
+        assert!(error.contains("evitar_que_se_queme con cambiar R1 y proteger D1"), "{error}");
+        let mut red = led.clone();
+        let aviso = super::usar_herramienta(&mut red, &mut None, &[], "cambiar_valor", &serde_json::json!({ "componente": "R1", "valor": "12" }));
+        assert!(aviso.contains("Para arreglarlo usa evitar_que_se_queme con cambiar R1 y proteger D1"), "{aviso}");
+    }
+
+    #[test]
+    fn dos_interruptores_y_dos_focos_no_se_pisan() {
+        let mut c = Circuito::ejemplo_divisor();
+        let mut red = c.netlist().texto;
+        for tipo in ["interruptor", "interruptor", "foco", "foco", "potenciometro", "potenciometro"] {
+            let nodos = if tipo == "potenciometro" { serde_json::json!(["n1", "0", "n2"]) } else { serde_json::json!(["n1", "n2"]) };
+            red = super::agregar_componente(&red, &serde_json::json!({ "tipo": tipo, "nodos": nodos })).unwrap().0;
+        }
+        c.aplicar(&red);
+        for n in ["SW1", "SW2", "LP1", "LP2", "RV1", "RV2"] {
+            assert!(c.componentes.iter().any(|k| k.nombre == n), "falta {n}\n{red}");
+        }
+    }
+
+    #[test]
+    fn el_pot_se_mueve_desde_las_herramientas() {
+        let mut c = Circuito::ejemplo_potenciometro();
+        let pot = c.componentes.iter().find(|k| k.nombre.starts_with("RV")).unwrap().nombre.clone();
+        let mut red = c.netlist().texto;
+        let texto = super::usar_herramienta(&mut red, &mut None, &[], "cambiar_valor", &serde_json::json!({ "componente": pot, "porcentaje": 30 }));
+        assert!(texto.contains("30%"), "{texto}");
+        c.aplicar(&red);
+        let k = c.componentes.iter().find(|k| k.nombre == pot).unwrap();
+        assert!(k.valor.ends_with(" 30"), "{}", k.valor);
+        assert!(!c.netlist().texto.contains("99999"), "{}", c.netlist().texto);
+    }
+
+    #[test]
     fn quitar_un_componente_lo_borra_del_lienzo() {
         let mut c = Circuito::ejemplo_potenciometro();
         let pot = c.componentes.iter().find(|k| k.nombre.starts_with("RV")).unwrap().nombre.clone();
@@ -765,5 +988,103 @@ mod quitar {
         assert!(!c.netlist().texto.contains(&pot));
         assert!(super::quitar_componente("R1 a b 1k\nR10 b 0 1k", "R1").unwrap().contains("R10 b 0 1k"));
         assert!(super::quitar_componente("R1 a b 1k", "R7").is_err());
+        let mut rele = Circuito::de_netlist("V1 n1 0 5\nK1 n1 0 n2 n3 5\nR1 n2 n3 1k").unwrap();
+        let sin = super::quitar_componente(&rele.netlist().texto, "K1").unwrap();
+        assert!(!sin.lines().any(|l| l.split_whitespace().next().is_some_and(|x| x.to_uppercase().contains("K1"))), "{sin}");
+        rele.aplicar(&sin);
+        assert!(rele.componentes.iter().all(|k| k.nombre != "K1"));
+    }
+}
+
+#[cfg(test)]
+mod matriz {
+    use crate::circuito::Circuito;
+    use serde_json::json;
+
+    #[test]
+    fn especiales_contra_cada_herramienta() {
+        let casos = [
+            ("SW1 n2 n3 cerrado", "SW1", "abierto", "interruptor", json!(["n2", "n3"])),
+            ("LP1 n2 n3 12 5", "LP1", "12 10", "foco", json!(["n2", "n3"])),
+            ("F1 n2 n3 1", "F1", "2", "fusible", json!(["n2", "n3"])),
+            ("IN1 n3 1", "IN1", "0", "entrada_logica", json!(["n3"])),
+            ("K1 n2 0 n3 0 5", "K1", "12", "rele", json!(["n2", "0", "n3", "0"])),
+            ("T1 n2 0 n3 0 2:1", "T1", "4:1", "transformador", json!(["n2", "0", "n3", "0"])),
+            ("U1 n2 n3 n4 12", "U1", "15", "amplificador", json!(["n2", "n3", "n4"])),
+            ("RV1 n2 0 n3 10k 50", "RV1", "20k 30", "potenciometro", json!(["n2", "0", "n3"])),
+            ("CE1 n3 0 100u", "CE1", "220u", "electrolitico", json!(["n3", "0"])),
+            ("AM1 n2 n3", "AM1", "", "amperimetro", json!(["n2", "n3"])),
+            ("VM1 n3 0", "VM1", "", "voltimetro", json!(["n3", "0"])),
+            ("NOT1 n2 n4", "NOT1", "", "not", json!(["n2", "n4"])),
+        ];
+        let mut fallas = Vec::new();
+        for (linea, nombre, valor, tipo, nodos) in casos {
+            let base = format!("V1 n1 0 5\nR0 n1 n2 1k\n{linea}\nR9 n3 0 1k\nR8 n4 0 1k");
+            let Ok(mut c) = Circuito::de_netlist(&base) else { fallas.push(format!("{nombre}: no arma")); continue };
+            let usar = |red: &mut String, h: &str, args: serde_json::Value| super::usar_herramienta(red, &mut None, &[], h, &args);
+            if !valor.is_empty() {
+                let mut red = c.netlist().texto;
+                let r = usar(&mut red, "cambiar_valor", json!({ "componente": nombre, "valor": valor }));
+                let mut copia = c.clone();
+                copia.aplicar(&red);
+                let quedo = copia.componentes.iter().find(|k| k.nombre == nombre).map(|k| k.valor.clone()).unwrap_or_default();
+                if quedo == c.componentes.iter().find(|k| k.nombre == nombre).unwrap().valor {
+                    fallas.push(format!("{nombre}: cambiar_valor «{valor}» no cambió ({r})"));
+                }
+                if copia.netlist().texto != red.lines().filter(|l| !l.starts_with("* valor")).collect::<Vec<_>>().join("\n") && !red.contains("* valor") {
+                    fallas.push(format!("{nombre}: texto y lienzo no cuadran"));
+                }
+            }
+            let mut red = c.netlist().texto;
+            let r = super::agregar_componente(&red, &json!({ "tipo": tipo, "nodos": nodos }));
+            match r {
+                Ok((nueva, texto)) => {
+                    red = nueva;
+                    let mut copia = c.clone();
+                    let antes = copia.componentes.iter().filter(|k| !matches!(k.tipo, crate::circuito::Tipo::Tierra | crate::circuito::Tipo::Nodo)).count();
+                    copia.aplicar(&red);
+                    let despues = copia.componentes.iter().filter(|k| !matches!(k.tipo, crate::circuito::Tipo::Tierra | crate::circuito::Tipo::Nodo)).count();
+                    if despues != antes + 1 { fallas.push(format!("{nombre}: agregar otro no apareció ({texto})")); }
+                    if !matches!(tipo, "entrada_logica" | "amplificador") && crate::circuito::spice::operacion(&copia.netlist().texto).is_err() {
+                        fallas.push(format!("{nombre}: con dos no simula"));
+                    }
+                }
+                Err(e) => fallas.push(format!("{nombre}: agregar otro falló {e}")),
+            }
+            let mut red = c.netlist().texto;
+            let r = usar(&mut red, "quitar_componente", json!({ "componente": nombre }));
+            c.aplicar(&red);
+            if c.componentes.iter().any(|k| k.nombre == nombre) { fallas.push(format!("{nombre}: no se quitó ({r})")); }
+            if crate::circuito::spice::operacion(&red).is_err() { fallas.push(format!("{nombre}: tras quitar no simula")); }
+        }
+        let base = "V1 n1 0 12\nSW1 n1 n2 cerrado\nLP1 n2 n3 12 5\nF1 n3 n4 1\nAM1 n4 n5\nR1 n5 0 10";
+        let c = Circuito::de_netlist(base).unwrap();
+        let red = c.netlist().texto;
+        for (h, args) in [
+            ("agregar_componente", json!({ "tipo": "resistencia", "en_paralelo_a": "SW1" })),
+            ("agregar_componente", json!({ "tipo": "resistencia", "en_paralelo_a": "LP1" })),
+            ("agregar_componente", json!({ "tipo": "resistencia", "en_paralelo_a": "F1" })),
+            ("evitar_que_se_queme", json!({ "cambiar": "R1", "proteger": "LP1" })),
+            ("evitar_que_se_queme", json!({ "cambiar": "R1", "proteger": "F1" })),
+            ("ajustar_valor", json!({ "componente": "R1", "medida": "I(LP1)", "objetivo": "100m" })),
+            ("ajustar_valor", json!({ "componente": "R1", "medida": "I(AM1)", "objetivo": "100m" })),
+            ("quitar_componente", json!({ "componente": "RLP1" })),
+            ("cambiar_valor", json!({ "componente": "RSW1", "valor": "abierto" })),
+        ] {
+            let mut r = red.clone();
+            let t = super::usar_herramienta(&mut r, &mut None, &[], h, &args);
+            if (t.starts_with("error") && !t.contains("no se quema")) || t.contains("no encuentro") || t.contains("no existe") {
+                fallas.push(format!("{h} {args}: {t}"));
+            }
+        }
+        let fundido = "V1 n1 0 12 AC 1\nRF1 n1 n2 50m\nR1 n2 0 5\n* aguanta RF1 1\n* aguanta R1 10";
+        match super::evitar_que_se_queme(fundido, "R1", "F1") {
+            Ok((nueva, _)) => {
+                let i = super::medir(&nueva, "I(F1)").unwrap();
+                if i > 1.0 { fallas.push(format!("el fusible sigue pasando {i} A")); }
+            }
+            Err(e) => fallas.push(format!("no protegió el fusible: {e}")),
+        }
+        assert!(fallas.is_empty(), "{}", fallas.join("\n"));
     }
 }

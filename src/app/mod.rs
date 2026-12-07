@@ -103,6 +103,13 @@ pub struct App {
     historial: Vec<Circuito>,
     futuro: Vec<Circuito>,
     firma: String,
+    vista_osc: u32,
+    osc_ancho: Option<f64>,
+    osc_escala: f64,
+    historia: Vec<[f64; 2]>,
+    t_osc: f64,
+    t_local: Option<f64>,
+    nodo_osc: String,
     previo: Circuito,
     restaurando: bool,
     snapshots: Vec<(String, Circuito)>,
@@ -146,6 +153,27 @@ struct Hoja {
     dominio: dominio::Dominio,
     frecuencia: f64,
     vista: Vista,
+    medidas: Option<Medidas>,
+}
+
+#[derive(Default)]
+struct Medidas {
+    tran: Option<Tran>,
+    cables: Vec<f64>,
+    corrientes: HashMap<String, f64>,
+    lecturas: HashMap<String, String>,
+    quemados: Vec<String>,
+    valores: Vec<String>,
+    puntos: Vec<[f64; 2]>,
+    corte: Option<f64>,
+    clave: String,
+    estado_previo: Vec<(String, f64)>,
+    mensaje: String,
+    historia: Vec<[f64; 2]>,
+    t_osc: f64,
+    t_local: Option<f64>,
+    nodo_osc: String,
+    salida: f64,
 }
 
 #[derive(Clone, Copy)]
@@ -188,6 +216,30 @@ struct Tran {
     sonda: Option<usize>,
     duracion: f64,
     inicio: Option<f64>,
+}
+
+impl Tran {
+    fn plegar(&self, t: f64, periodo: Option<f64>) -> f64 {
+        match periodo.filter(|p| *p > 0.0 && *p < self.duracion) {
+            Some(p) if t > self.duracion => {
+                let tramo = p * (0.25 * self.duracion / p).floor().max(1.0);
+                self.duracion - tramo + (t - self.duracion).rem_euclid(tramo)
+            }
+            _ => t,
+        }
+    }
+
+    fn momento(&self, ahora: f64, periodo: Option<f64>) -> Option<(f64, bool)> {
+        let inicio = self.inicio?;
+        let avance = (ahora - inicio) / REPRODUCCION;
+        if avance < 1.0 {
+            return Some((avance * self.duracion, true));
+        }
+        let p = periodo.filter(|p| *p > 0.0 && *p < self.duracion)?;
+        let tramo = p * (0.25 * self.duracion / p).floor().max(1.0);
+        let extra = (avance - 1.0) * self.duracion;
+        Some((self.duracion - tramo + extra.rem_euclid(tramo), false))
+    }
 }
 
 fn segundos(t: f64) -> String {
@@ -257,6 +309,13 @@ impl App {
             historial: Vec::new(),
             futuro: Vec::new(),
             firma: String::new(),
+            vista_osc: 0,
+            osc_ancho: None,
+            osc_escala: 1.0,
+            historia: Vec::new(),
+            t_osc: 0.0,
+            t_local: None,
+            nodo_osc: String::new(),
             previo: Circuito::default(),
             restaurando: false,
             snapshots: Vec::new(),
@@ -291,6 +350,17 @@ impl App {
         };
         app.sincronizar();
         app
+    }
+
+    fn periodo_senoidal(&self) -> Option<f64> {
+        self.circuito
+            .componentes
+            .iter()
+            .filter(|c| c.tipo == Tipo::Senoidal)
+            .filter_map(|c| spice::valor(c.valor.split_whitespace().nth(1)?))
+            .filter(|f| *f > 0.0)
+            .map(|f| 1.0 / f)
+            .reduce(f64::max)
     }
 
     pub(super) fn sincronizar(&mut self) {
@@ -418,6 +488,11 @@ impl eframe::App for App {
         }
         self.revisar_ia(ctx);
         self.atender_mcp(ctx);
+        self.avanzar_osc(self.reloj);
+        let osc_visible = self.osc_tiempo && (self.osc_ventana || (self.ver_abajo && self.abajo == Abajo::Osciloscopio));
+        if osc_visible && self.simulando && self.tran.as_ref().is_some_and(|t| t.sonda.is_some()) {
+            ctx.request_repaint_after(Duration::from_millis(33));
+        }
         if self.leyendo.is_none() {
             self.capturando = None;
         }
@@ -453,6 +528,7 @@ impl eframe::App for App {
             let mut abierta = true;
             egui::Window::new(egui::RichText::new("Osciloscopio").font(estilo::mano(22.0)).color(estilo::TINTA))
                 .id(egui::Id::new("osciloscopio_flotante"))
+                .order(egui::Order::Foreground)
                 .open(&mut abierta)
                 .collapsible(false)
                 .resizable(true)
@@ -503,6 +579,42 @@ impl eframe::App for App {
 #[cfg(test)]
 mod pruebas_app {
     use super::*;
+
+    #[test]
+    fn con_senoidal_la_animacion_sigue_en_los_ultimos_ciclos() {
+        let tr = Tran { serie: spice::Serie { tiempo: vec![], valores: vec![] }, ncables: 0, comps: vec![], sonda: None, duracion: 0.3, inicio: Some(0.0) };
+        assert_eq!(tr.momento(REPRODUCCION / 2.0, Some(1e-3)), Some((0.15, true)));
+        assert_eq!(tr.momento(REPRODUCCION * 2.0, None), None, "sin senoidal se detiene");
+        for k in 1..50 {
+            let (t, primera) = tr.momento(REPRODUCCION + k as f64 * 0.37, Some(1e-3)).unwrap();
+            assert!(!primera && t <= 0.3 + 1e-9 && t >= 0.3 - 0.075 - 1e-9, "{t}");
+        }
+    }
+
+    #[test]
+    fn el_osciloscopio_sigue_corriendo_y_se_pausa_al_cambiar_de_hoja() {
+        let mut app = App::nueva();
+        app.circuito = Circuito::ejemplo_filtro();
+        app.sincronizar();
+        app.simulando = true;
+        app.analizar();
+        let duracion = app.tran.as_ref().expect("el filtro tiene transitorio").duracion;
+        app.tran.as_mut().unwrap().inicio = Some(0.0);
+        app.reloj = 0.0;
+        app.avanzar_osc(REPRODUCCION * 3.0);
+        assert!((app.t_osc - 3.0 * duracion).abs() < 1e-9, "sigue después de la ventana: {}", app.t_osc);
+        assert!(app.historia.last().is_some_and(|p| (p[0] - app.t_osc * 1e3).abs() < 1e-6));
+        let antes = app.t_osc;
+        app.reloj = REPRODUCCION * 3.0;
+        app.cambiar_hoja(1);
+        app.reloj += 50.0;
+        app.cambiar_hoja(0);
+        assert!(app.simulando && app.tran.is_some(), "regresa sin recalcular");
+        app.avanzar_osc(app.reloj);
+        assert!((app.t_osc - antes).abs() < 1e-9, "estaba en pausa: {} contra {}", app.t_osc, antes);
+        app.avanzar_osc(app.reloj + REPRODUCCION);
+        assert!((app.t_osc - antes - duracion).abs() < 1e-9);
+    }
 
     #[test]
     fn cada_hoja_recuerda_su_osciloscopio_y_su_simulacion() {

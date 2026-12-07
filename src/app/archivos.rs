@@ -120,6 +120,7 @@ impl App {
                 dominio: dominio_de_nombre(h["dominio"].as_str().unwrap_or("tiempo")),
                 frecuencia: h["frecuencia"].as_f64().unwrap_or(0.0),
                 vista: Vista::default(),
+                medidas: None,
             });
         }
         if hojas.is_empty() {
