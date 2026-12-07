@@ -311,6 +311,13 @@ pub fn transitorio(netlist: &str, duracion: f64, vectores: &[String]) -> Result<
             "ngspice no devolvió la simulación en el tiempo",
         ));
     }
+    let salto = serie.tiempo.len().div_ceil(1000);
+    if salto > 1 {
+        let ultimo = serie.tiempo.len() - 1;
+        let quedan = |v: &[f64]| v.iter().enumerate().filter(|(i, _)| i % salto == 0 || *i == ultimo).map(|(_, x)| *x).collect::<Vec<f64>>();
+        serie.tiempo = quedan(&serie.tiempo);
+        serie.valores = serie.valores.iter().map(|v| quedan(v)).collect();
+    }
     Ok(serie)
 }
 

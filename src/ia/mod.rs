@@ -480,7 +480,7 @@ mod tests {
         assert!(spice::operacion(&red).is_ok(), "{red}");
         let antes = c.componentes.len();
         c.aplicar(&red);
-        let tipos: Vec<Tipo> = c.componentes.iter().skip(antes).map(|x| x.tipo).collect();
+        let tipos: Vec<Tipo> = c.componentes.iter().skip(antes).map(|x| x.tipo).filter(|t| *t != Tipo::Tierra).collect();
         assert_eq!(tipos, vec![Tipo::Transformador, Tipo::Foco, Tipo::And], "{red}");
         assert_eq!(c.componentes.iter().find(|x| x.tipo == Tipo::Foco).unwrap().valor, "24 10");
         assert!(agregar_componente(&red, &json!({ "tipo": "transformador", "nodos": ["n1", "0"] })).is_err());

@@ -1,8 +1,18 @@
 use super::*;
 
+const PUERTO_MCP: u16 = 8770;
+
 impl App {
+    pub(super) fn apagar_mcp(&mut self) {
+        if let Some(bandera) = self.mcp_apagar.take() {
+            servidor::detener(PUERTO_MCP, &bandera);
+        }
+        self.mcp_vivo = None;
+        self.aviso_mcp = None;
+    }
+
     pub(super) fn iniciar_mcp_vivo(&mut self, ctx: &egui::Context) {
-        const PUERTO: u16 = 8770;
+        const PUERTO: u16 = PUERTO_MCP;
         if self.mcp_vivo.is_none() {
             let (tx, rx) = mpsc::channel::<(String, mpsc::Sender<Option<String>>)>();
             let despertar = ctx.clone();
@@ -14,18 +24,27 @@ impl App {
                     .recv_timeout(Duration::from_secs(120))
                     .unwrap_or_else(|_| Some(r#"{"jsonrpc":"2.0","id":null,"error":{"code":-32000,"message":"µSim no contestó"}}"#.to_string()))
             });
-            if let Err(e) = arranco {
-                self.chat.push((false, format!("No pude abrir el puerto {PUERTO}: {e}"), Vec::new()));
-                return;
+            match arranco {
+                Ok(bandera) => self.mcp_apagar = Some(bandera),
+                Err(e) => {
+                    self.chat.push((false, format!("No pude abrir el puerto {PUERTO}: {e}"), Vec::new()));
+                    return;
+                }
             }
             self.mcp_vivo = Some(rx);
         }
         let config = serde_json::json!({ "mcp": { "musim": { "type": "remote", "url": format!("http://127.0.0.1:{PUERTO}/mcp"), "enabled": true } } });
         ctx.copy_text(serde_json::to_string_pretty(&config).unwrap_or_default());
-        self.aviso_mcp = Some((format!("127.0.0.1:{PUERTO}/mcp, configuración copiada"), self.reloj));
+        self.aviso_mcp = Some(("Configuración copiada".into(), self.reloj));
     }
 
-    pub(super) fn atender_mcp(&mut self) {
+    fn resumen_de_hoja(&self, k: usize) -> String {
+        let circuito = if k == self.hoja_actual { &self.circuito } else { &self.hojas[k].circuito };
+        let nombres: Vec<&str> = circuito.componentes.iter().filter(|c| !matches!(c.tipo, Tipo::Nodo | Tipo::Tierra)).map(|c| c.nombre.as_str()).collect();
+        if nombres.is_empty() { "vacía".into() } else { nombres.join(", ") }
+    }
+
+    pub(super) fn atender_mcp(&mut self, ctx: &egui::Context) {
         let Some(rx) = &self.mcp_vivo else { return };
         let pendientes: Vec<_> = rx.try_iter().collect();
         for (cuerpo, tx) in pendientes {
@@ -42,9 +61,22 @@ impl App {
                 circuito: std::mem::take(&mut self.circuito),
                 snapshots: Some(self.snapshots.iter().map(|(n, c)| (n.clone(), c.netlist().texto)).collect()),
                 dominio: None,
+                snapshot_nuevo: false,
+                hojas: Some((self.hoja_actual, (0..self.hojas.len()).map(|k| self.resumen_de_hoja(k)).collect())),
+                ir_a_hoja: None,
             };
             let respuesta = mcp::responder(&mut mesa, &pedido);
             self.circuito = mesa.circuito;
+            if let Some(k) = mesa.ir_a_hoja {
+                self.cambiar_hoja(k);
+            }
+            if mesa.snapshot_nuevo {
+                if self.accion_pendiente.is_none() && self.pagina.is_none() {
+                    self.pedir_pagina(ctx, Accion::Snapshot);
+                } else {
+                    self.hacer(Accion::Snapshot);
+                }
+            }
             if let Some(nombre) = &herramienta {
                 if matches!(nombre.as_str(), "abrir_circuito" | "escribir_netlist") {
                     self.lienzo.reiniciar();
@@ -62,8 +94,8 @@ impl App {
                     }
                     self.elegir_dominio(d, self.reloj as f32);
                 }
-                let marca = if self.netlist != antes { "cambió el circuito" } else if cambio_dominio { "cambió el dominio" } else { "solo consultó" };
-                self.aviso_mcp = Some((format!("{nombre}, {marca}"), self.reloj));
+                let marca = if self.netlist != antes { "Edición" } else if cambio_dominio { "Dominio" } else { "Consulta" };
+                self.aviso_mcp = Some((marca.into(), self.reloj));
             }
             let _ = tx.send(respuesta.map(|v| v.to_string()));
         }

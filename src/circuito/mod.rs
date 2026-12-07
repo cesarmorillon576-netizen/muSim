@@ -363,6 +363,33 @@ impl Circuito {
         }
     }
 
+    pub fn unir_cercanas(&mut self, patas: &[Extremo]) {
+        let pos: Vec<(i32, i32)> = patas.iter().map(|e| self.punto(*e).unwrap_or((0, 0))).collect();
+        let mut dentro = vec![false; patas.len()];
+        if let Some(d) = dentro.first_mut() {
+            *d = true;
+        }
+        for _ in 1..patas.len() {
+            let mejor = (0..patas.len())
+                .filter(|&i| dentro[i])
+                .flat_map(|i| (0..patas.len()).filter(|&j| !dentro[j]).map(move |j| (i, j)))
+                .min_by_key(|&(i, j)| (pos[i].0 - pos[j].0).abs() + (pos[i].1 - pos[j].1).abs());
+            let Some((i, j)) = mejor else { break };
+            dentro[j] = true;
+            self.conectar(patas[i], patas[j]);
+        }
+    }
+
+    pub fn nombre_libre(&self, deseado: &str, menos: u32) -> String {
+        let usado = |n: &str| self.componentes.iter().any(|c| c.id != menos && c.nombre.eq_ignore_ascii_case(n));
+        if !usado(deseado) {
+            return deseado.to_string();
+        }
+        let raiz = deseado.trim_end_matches(|c: char| c.is_ascii_digit());
+        let desde = deseado[raiz.len()..].parse::<u32>().map_or(2, |n| n + 1);
+        (desde..).map(|n| format!("{raiz}{n}")).find(|n| !usado(n)).unwrap_or_else(|| deseado.to_string())
+    }
+
     pub fn conectar(&mut self, a: Extremo, b: Extremo) {
         let repetido = self
             .cables
@@ -673,6 +700,7 @@ impl Circuito {
     }
 
     pub fn pieza(linea: &str) -> Result<Pieza, String> {
+        let linea = linea.split(';').next().unwrap_or_default().trim();
         let p: Vec<&str> = linea.split_whitespace().collect();
         let Some(&nombre) = p.first() else { return Err("línea vacía".into()) };
         let grande = nombre.to_ascii_uppercase();
@@ -740,7 +768,8 @@ impl Circuito {
             Tipo::Diodo => (String::new(), Some(if modelo.contains("4007") { "1N4007" } else { "1N4148" }.to_string())),
             Tipo::Logica => (if matches!(resto.split_whitespace().last().unwrap_or("1"), "0" | "0V" | "bajo") { "0" } else { "1" }.to_string(), None),
             Tipo::Interruptor => {
-                let cerrado = matches!(resto.to_lowercase().as_str(), "cerrado" | "1m" | "on" | "1");
+                let cerrado = matches!(resto.to_lowercase().as_str(), "cerrado" | "on" | "1")
+                    || crate::circuito::spice::valor(&resto).is_some_and(|ohm| ohm < 1.0);
                 (if cerrado { "cerrado" } else { "abierto" }.to_string(), None)
             }
             Tipo::Transistor | Tipo::Pnp => (tipo.valor().to_string(), None),
@@ -902,7 +931,7 @@ impl Circuito {
             let puntos: Vec<(i32, i32)> = (0..c.tipo.patas()).map(|k| c.pata(k)).chain([c.pos]).collect();
             let (x0, x1) = (puntos.iter().map(|p| p.0).min().unwrap_or(0), puntos.iter().map(|p| p.0).max().unwrap_or(0));
             let (y0, y1) = (puntos.iter().map(|p| p.1).min().unwrap_or(0), puntos.iter().map(|p| p.1).max().unwrap_or(0));
-            (x0 - 1, y0 - 1, x1 + 1, y1 + 1)
+            (x0 - 2, y0 - 2, x1 + 2, y1 + 2)
         };
         let ocupadas: Vec<(i32, i32, i32, i32)> = self.componentes.iter().filter(|c| c.tipo != Tipo::Nodo).map(caja).collect();
         let tramos: Vec<((i32, i32), (i32, i32))> = self
@@ -911,8 +940,8 @@ impl Circuito {
             .filter_map(|&(a, b)| Some((self.punto(a)?, self.punto(b)?)))
             .flat_map(|(a, b)| [(a, (b.0, a.1)), ((b.0, a.1), b), (a, (a.0, b.1)), ((a.0, b.1), b)])
             .collect();
-        let libre = |pos: (i32, i32)| {
-            let (a0, b0, a1, b1) = caja(&Componente { tipo: pieza.tipo, pos, giro: vecino.giro, ..Componente::vacio() });
+        let libre = |pos: (i32, i32), giro: u8| {
+            let (a0, b0, a1, b1) = caja(&Componente { tipo: pieza.tipo, pos, giro, ..Componente::vacio() });
             let cruza = |&((x1, y1), (x2, y2)): &((i32, i32), (i32, i32))| {
                 x1.max(x2) > a0 && x1.min(x2) < a1 && y1.max(y2) > b0 && y1.min(y2) < b1
             };
@@ -922,23 +951,57 @@ impl Circuito {
         let n = reales.len().max(1) as i32;
         let centro = (reales.iter().map(|p| p.0).sum::<i32>() / n, reales.iter().map(|p| p.1).sum::<i32>() / n);
         let afuera = |(x, y): (i32, i32)| (x - base.0) * (base.0 - centro.0) + (y - base.1) * (base.1 - centro.1) >= 0;
-        let mut lugares: Vec<(i32, i32)> = (1..=10)
+        let lugares: Vec<(i32, i32)> = (1..=10)
             .flat_map(|k| [3 * k, -3 * k])
             .flat_map(|k| [0, 2, -2, 4, -4].map(move |j| (k, j)))
             .map(|(k, j)| (base.0 - dy * k + dx * j, base.1 + dx * k + dy * j))
             .collect();
-        lugares.sort_by_key(|&(x, y)| (x - base.0).abs() + (y - base.1).abs() + if afuera((x, y)) { 0 } else { 7 });
-        let pos = lugares.into_iter().find(|&q| libre(q)).unwrap_or((base.0 - dy * 33, base.1 + dx * 33));
-        let id = self.agregar(pieza.tipo, pos, vecino.giro);
+        let largo_de_cables = |pos: (i32, i32), giro: u8| {
+            let prueba = Componente { tipo: pieza.tipo, pos, giro, ..Componente::vacio() };
+            en.iter()
+                .enumerate()
+                .filter(|(k, _)| pieza.nodos[*k] != "0")
+                .map(|(k, lista)| {
+                    let (mx, my) = prueba.pata(k as u8);
+                    let (sx, sy) = prueba.girar(pieza.tipo.salidas().get(k).copied().unwrap_or((0, 0)));
+                    lista
+                        .iter()
+                        .filter_map(|e| self.punto(*e))
+                        .map(|(x, y)| (x - mx).abs() + (y - my).abs() + if sx * (x - mx) + sy * (y - my) < 0 { 6 } else { 0 })
+                        .min()
+                        .unwrap_or(0)
+                })
+                .sum::<i32>()
+        };
+        let giros: Vec<u8> = if pieza.tipo.patas() > 2 { (0..4).map(|g| (vecino.giro + g) % 4).collect() } else { vec![vecino.giro] };
+        let mut opciones: Vec<((i32, i32), u8)> = lugares.iter().flat_map(|&l| giros.iter().map(move |&g| (l, g))).collect();
+        opciones.sort_by_key(|&((x, y), g)| largo_de_cables((x, y), g) + (x - base.0).abs() + (y - base.1).abs() + if afuera((x, y)) { 0 } else { 7 });
+        let (pos, giro) = opciones.into_iter().find(|&(q, g)| libre(q, g)).unwrap_or(((base.0 - dy * 33, base.1 + dx * 33), vecino.giro));
+        let id = self.agregar(pieza.tipo, pos, giro);
+        let libre = self.nombre_libre(&pieza.nombre, id);
         if let Some(nuevo) = self.componentes.iter_mut().find(|x| x.id == id) {
-            nuevo.nombre = pieza.nombre;
+            nuevo.nombre = libre;
             nuevo.valor = pieza.valor;
             if let Some(o) = pieza.opcion.filter(|o| pieza.tipo.opciones().contains(&o.as_str())) {
                 nuevo.opcion = o;
             }
         }
-        for (k, otra) in elegidas.into_iter().enumerate() {
-            self.conectar(Extremo { id, pata: k as u8 }, otra);
+        let a_tierra: Vec<bool> = pieza.nodos.iter().map(|n| n == "0").collect();
+        for (k, (lista, elegida)) in en.iter().zip(elegidas).enumerate() {
+            let mia = Extremo { id, pata: k as u8 };
+            let (mx, my) = self.punto(mia).unwrap_or((0, 0));
+            if a_tierra[k] {
+                let t = self.agregar(Tipo::Tierra, (mx, my + 2), 1);
+                self.conectar(mia, Extremo { id: t, pata: 0 });
+                continue;
+            }
+            let cerca = lista
+                .iter()
+                .copied()
+                .filter(|e| e.id != id)
+                .min_by_key(|e| self.punto(*e).map_or(i32::MAX, |(x, y)| (x - mx).abs() + (y - my).abs()))
+                .unwrap_or(elegida);
+            self.conectar(mia, cerca);
         }
         true
     }
@@ -1024,7 +1087,8 @@ impl Circuito {
                 continue;
             }
             patas.sort_by_key(|&(_, (x, y))| (x, y));
-            patas.windows(2).for_each(|par| c.conectar(par[0].0, par[1].0));
+            let lista: Vec<Extremo> = patas.iter().map(|p| p.0).collect();
+            c.unir_cercanas(&lista);
         }
     }
 
@@ -1036,8 +1100,9 @@ impl Circuito {
             let pieza = Self::pieza(linea)?;
             let tipo = pieza.tipo;
             let id = c.agregar(tipo, (0, 0), u8::from(matches!(tipo, Tipo::Fuente | Tipo::Senoidal)));
+            let libre = c.nombre_libre(&pieza.nombre, id);
             if let Some(componente) = c.componentes.iter_mut().find(|x| x.id == id) {
-                componente.nombre = pieza.nombre.clone();
+                componente.nombre = libre;
                 componente.valor = pieza.valor.clone();
                 if let Some(o) = pieza.opcion.clone().filter(|o| tipo.opciones().contains(&o.as_str())) {
                     componente.opcion = o;
@@ -1457,6 +1522,12 @@ impl Circuito {
             .flat_map(|t| t.lines().filter(|l| !l.starts_with('*')).filter_map(|l| l.split_whitespace().next().map(str::to_uppercase)).collect::<Vec<_>>())
             .collect();
         for linea in netlist.lines() {
+            if let Some(nombre) = linea.strip_prefix("* quitar ") {
+                if let Some(id) = self.componentes.iter().find(|c| c.nombre.eq_ignore_ascii_case(nombre.trim())).map(|c| c.id) {
+                    self.quitar(id);
+                }
+                continue;
+            }
             if let Some(amable) = linea.strip_prefix("* pieza ") {
                 if let Ok(p) = Self::pieza(amable)
                     && !self.componentes.iter().any(|c| c.nombre.eq_ignore_ascii_case(&p.nombre))
@@ -2378,6 +2449,15 @@ mod quitar_nodos {
     }
 
     #[test]
+    fn nombres_propios_y_repetidos_se_numeran() {
+        let c = Circuito::de_netlist("V1 n1 0 15\nSW1 n1 n2 1m ; cerrado\nRlimit n2 n3 1k ; limita\nRlimit n3 0 2k\nR1 n2 0 1k\nR1 n3 0 1k").unwrap();
+        let nombres: Vec<&str> = c.componentes.iter().filter(|k| k.tipo != Tipo::Tierra).map(|k| k.nombre.as_str()).collect();
+        assert_eq!(nombres, ["V1", "SW1", "Rlimit", "Rlimit2", "R1", "R2"]);
+        assert_eq!(c.componentes.iter().find(|k| k.nombre == "SW1").unwrap().valor, "cerrado");
+        assert_eq!(c.componentes.iter().find(|k| k.nombre == "Rlimit").unwrap().valor, "1k");
+    }
+
+    #[test]
     fn partir_un_cable_no_cambia_el_circuito() {
         let mut c = Circuito::ejemplo_divisor();
         let antes = c.netlist().texto;
@@ -2419,13 +2499,13 @@ mod agregar_por_texto {
     fn una_linea_nueva_aparece_conectada_en_paralelo() {
         for (linea, tipo) in [("D2 {a} {b} LED_VERDE", Tipo::Led), ("R9 {a} {b} 2.2k", Tipo::Resistencia), ("C1 {a} {b} 10u", Tipo::Capacitor), ("D3 {a} {b} DZ5_1", Tipo::Zener)] {
             let mut c = Circuito::ejemplo_led();
-            let antes = c.componentes.len();
+            let antes = c.componentes.iter().filter(|x| x.tipo != Tipo::Tierra).count();
             let (a, b) = nodos_de(&c, "R1");
             let mut texto = c.netlist().texto;
             let nueva = linea.replace("{a}", &a).replace("{b}", &b);
             texto.push_str(&format!("\n{nueva}\n"));
             c.aplicar(&texto);
-            assert_eq!(c.componentes.len(), antes + 1, "{linea}");
+            assert_eq!(c.componentes.iter().filter(|x| x.tipo != Tipo::Tierra).count(), antes + 1, "{linea}");
             let nombre = nueva.split_whitespace().next().unwrap();
             let pieza = c.componentes.iter().find(|x| x.nombre == nombre).unwrap();
             assert_eq!(pieza.tipo, tipo);
@@ -2528,11 +2608,11 @@ mod cualquier_pieza_por_texto {
         ];
         for (linea, tipo, valor, esperados) in casos {
             let mut c = Circuito::ejemplo_led();
-            let antes = c.componentes.len();
+            let antes = c.componentes.iter().filter(|x| x.tipo != Tipo::Tierra).count();
             let mut texto = c.netlist().texto;
             texto.push_str(&format!("\n{linea}\n"));
             c.aplicar(&texto);
-            assert_eq!(c.componentes.len(), antes + 1, "{linea}");
+            assert_eq!(c.componentes.iter().filter(|x| x.tipo != Tipo::Tierra).count(), antes + 1, "{linea}");
             let nombre = linea.split_whitespace().next().unwrap();
             let p = c.componentes.iter().find(|x| x.nombre == nombre).unwrap_or_else(|| panic!("{linea}"));
             assert_eq!((p.tipo, p.valor.as_str()), (*tipo, *valor), "{linea}");

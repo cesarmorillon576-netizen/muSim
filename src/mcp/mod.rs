@@ -30,11 +30,19 @@ fn propias() -> Vec<Value> {
         ),
         herramienta(
             "escribir_netlist",
-            "Reemplaza el circuito por uno escrito en formato SPICE, una línea por componente. Acepta R, C, L, V, SIN y D (LED_ROJO, DIODO, DZ5_1).",
+            "Reemplaza el circuito por uno nuevo y lo acomoda solo. Una línea por pieza como NOMBRE nodos valor, por ejemplo V1 n1 0 9, R1 n1 n2 1k, SW1 n1 n2 cerrado, RV1 n1 0 n2 10k 50 (extremo, extremo, cursor y porcentaje), C1 n2 0 100u, D1 n2 0 LED_ROJO, Q1 c b e 2N2222, AND1 a b s, VIN1 a 0 1. Úsala para armar o rehacer un circuito.",
             json!({ "netlist": { "type": "string" } }),
             &["netlist"],
         ),
         herramienta("ver_circuito", "Regresa el mapa del circuito en JSON y su netlist SPICE.", json!({}), &[]),
+        herramienta("ver_hojas", "Dice cuántas hojas tiene el cuaderno de µSim, en cuál estás y qué piezas tiene cada una.", json!({}), &[]),
+        herramienta(
+            "cambiar_hoja",
+            "Pasa a otra hoja del cuaderno. Con un número mayor al total crea una hoja nueva en blanco. Úsala para armar cada circuito en su propia hoja.",
+            json!({ "hoja": { "type": "integer", "description": "Número de hoja, empezando en 1" } }),
+            &["hoja"],
+        ),
+        herramienta("tomar_snapshot", "Guarda el circuito actual como snapshot para compararlo después con comparar_con_snapshot.", json!({}), &[]),
         herramienta(
             "guardar_circuito",
             "Guarda el circuito para abrirlo en µSim con Archivo, Abrir circuito.",
@@ -59,6 +67,9 @@ pub struct Mesa {
     pub circuito: Circuito,
     pub snapshots: Option<Vec<(String, String)>>,
     pub dominio: Option<(String, f64)>,
+    pub snapshot_nuevo: bool,
+    pub hojas: Option<(usize, Vec<String>)>,
+    pub ir_a_hoja: Option<usize>,
 }
 
 impl Mesa {
@@ -83,6 +94,24 @@ impl Mesa {
             "escribir_netlist" => {
                 self.circuito = Circuito::de_netlist(&texto("netlist"))?;
                 Ok(ia::mapa(&self.circuito.netlist().texto))
+            }
+            "ver_hojas" => {
+                let (actual, hojas) = self.hojas.as_ref().ok_or("las hojas solo existen con µSim abierto y el servidor MCP activo")?;
+                Ok(hojas.iter().enumerate().map(|(k, h)| format!("Hoja {}{}: {h}", k + 1, if k == *actual { " (actual)" } else { "" })).collect::<Vec<_>>().join("\n"))
+            }
+            "cambiar_hoja" => {
+                let (_, hojas) = self.hojas.as_ref().ok_or("las hojas solo existen con µSim abierto y el servidor MCP activo")?;
+                let n = args["hoja"].as_u64().or_else(|| texto("hoja").parse().ok()).filter(|n| *n >= 1).ok_or("falta el número de hoja, empezando en 1")? as usize;
+                let k = (n - 1).min(hojas.len());
+                self.ir_a_hoja = Some(k);
+                Ok(if k == hojas.len() { format!("Abrí la hoja {} en blanco", k + 1) } else { format!("Pasé a la hoja {}", k + 1) })
+            }
+            "tomar_snapshot" => {
+                let netlist = self.circuito.netlist().texto;
+                let lista = self.snapshots.get_or_insert_with(Vec::new);
+                lista.push((format!("Snapshot {}", lista.len() + 1), netlist));
+                self.snapshot_nuevo = true;
+                Ok(format!("Guardé el snapshot {}", lista.len()))
             }
             "ver_circuito" => {
                 let netlist = self.circuito.netlist().texto;
@@ -143,7 +172,8 @@ pub fn responder(mesa: &mut Mesa, pedido: &Value) -> Option<Value> {
         "initialize" => json!({
             "protocolVersion": pedido["params"]["protocolVersion"].as_str().unwrap_or("2025-06-18"),
             "capabilities": { "tools": {} },
-            "serverInfo": { "name": "musim", "version": env!("CARGO_PKG_VERSION") }
+            "serverInfo": { "name": "musim", "version": env!("CARGO_PKG_VERSION") },
+            "instructions": "µSim simula circuitos con ngspice y los dibuja en un lienzo. Para armar o rehacer un circuito escribe la netlist completa con escribir_netlist y µSim la acomoda sola. Para quitar una pieza usa quitar_componente, nunca le pongas un valor enorme para desconectarla. agregar_componente es solo para sumar una pieza a un circuito que ya está bien. Los números salen de las herramientas, no los calcules tú."
         }),
         "ping" => json!({}),
         "tools/list" => lista_de_herramientas(),
@@ -180,6 +210,24 @@ pub fn servir() {
 
 #[cfg(test)]
 mod pruebas {
+    #[test]
+    fn hojas_solo_en_vivo_y_crear_una_nueva() {
+        let mut aparte = super::Mesa::default();
+        assert!(aparte.llamar("ver_hojas", &serde_json::json!({})).is_err());
+        let mut vivo = super::Mesa { hojas: Some((0, vec!["V1, R1".into()])), ..Default::default() };
+        assert!(vivo.llamar("ver_hojas", &serde_json::json!({})).unwrap().contains("Hoja 1 (actual): V1, R1"));
+        assert!(vivo.llamar("cambiar_hoja", &serde_json::json!({ "hoja": 5 })).unwrap().contains("hoja 2 en blanco"));
+        assert_eq!(vivo.ir_a_hoja, Some(1));
+    }
+
+    #[test]
+    fn tomar_snapshot_y_comparar() {
+        let mut mesa = super::Mesa { circuito: crate::circuito::Circuito::ejemplo_divisor(), ..Default::default() };
+        assert!(mesa.llamar("tomar_snapshot", &serde_json::json!({})).unwrap().contains("1"));
+        assert!(mesa.snapshot_nuevo);
+        assert_eq!(mesa.snapshots.as_ref().unwrap().len(), 1);
+    }
+
     use super::*;
 
     fn pedir(mesa: &mut Mesa, metodo: &str, params: Value) -> Value {

@@ -96,7 +96,7 @@ impl App {
             let corrido = if self.ver_izquierda { self.ancho_biblioteca + 18.0 } else { 0.0 };
             let x = rect.left() + corrido + if self.lienzo.espiral_derecha { 16.0 } else { 40.0 };
             let base = Pos2::new(x, rect.bottom() - 22.0);
-            let marca = pintor.layout_no_wrap("🔌 MCP en vivo".into(), estilo::mano(15.0), estilo::PLUMA_AZUL);
+            let marca = pintor.layout_no_wrap("🔌 MCP activo".into(), estilo::mano(15.0), estilo::PLUMA_AZUL);
             let caja = Rect::from_min_size(base - Vec2::new(0.0, marca.size().y), marca.size()).expand2(Vec2::new(7.0, 3.0));
             pintor.rect_filled(caja.translate(Vec2::splat(3.0)), 0.0, estilo::TINTA);
             pintor.rect(caja, 0.0, estilo::PAPEL_CLARO, egui::Stroke::new(1.5, estilo::TINTA), egui::StrokeKind::Inside);

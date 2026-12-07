@@ -1,15 +1,27 @@
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
-pub fn escuchar(puerto: u16, responder: impl Fn(&str) -> Option<String> + Send + 'static) -> std::io::Result<()> {
+pub fn escuchar(puerto: u16, responder: impl Fn(&str) -> Option<String> + Send + 'static) -> std::io::Result<Arc<AtomicBool>> {
     let escucha = TcpListener::bind(("127.0.0.1", puerto))?;
+    let apagado = Arc::new(AtomicBool::new(false));
+    let bandera = apagado.clone();
     std::thread::spawn(move || {
         for conexion in escucha.incoming() {
+            if bandera.load(Ordering::Relaxed) {
+                break;
+            }
             let Ok(conexion) = conexion else { continue };
             let _ = atender(conexion, &responder);
         }
     });
-    Ok(())
+    Ok(apagado)
+}
+
+pub fn detener(puerto: u16, apagado: &AtomicBool) {
+    apagado.store(true, Ordering::Relaxed);
+    let _ = TcpStream::connect(("127.0.0.1", puerto));
 }
 
 fn atender(conexion: TcpStream, responder: &impl Fn(&str) -> Option<String>) -> std::io::Result<()> {
@@ -57,5 +69,19 @@ mod pruebas {
         c.read_to_string(&mut todo).unwrap();
         assert!(todo.starts_with("HTTP/1.1 200"), "{todo}");
         assert!(todo.ends_with("{\"recibi\":13}"), "{todo}");
+    }
+}
+
+#[cfg(test)]
+mod apagar {
+    #[test]
+    fn apagar_libera_el_puerto() {
+        let puerto = 18771;
+        let bandera = super::escuchar(puerto, |_| None).unwrap();
+        assert!(std::net::TcpListener::bind(("127.0.0.1", puerto)).is_err());
+        super::detener(puerto, &bandera);
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        let otra = super::escuchar(puerto, |_| None).expect("el puerto quedó libre");
+        super::detener(puerto, &otra);
     }
 }

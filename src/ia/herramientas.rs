@@ -81,6 +81,20 @@ pub(super) fn herramientas_base() -> Value {
         {
             "type": "function",
             "function": {
+                "name": "quitar_componente",
+                "description": "Quita un componente del circuito y sus cables. Úsala en vez de ponerle un valor enorme para desconectarlo.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "componente": { "type": "string", "description": "Nombre del componente, por ejemplo R1" }
+                    },
+                    "required": ["componente"]
+                }
+            }
+        },
+        {
+            "type": "function",
+            "function": {
                 "name": "evitar_que_se_queme",
                 "description": "Busca con el simulador el valor que debe tener un componente para que otro no se queme, y lo aplica. Sirve para LED, diodos y resistencias.",
                 "parameters": {
@@ -268,6 +282,39 @@ pub fn cambiar_valor(netlist: &str, nombre: &str, valor: &str) -> Result<String,
 pub fn cambiable(nombre: &str) -> bool {
     let n = nombre.to_ascii_uppercase();
     !["RSW", "RV", "Q", "B", "VAM", "RLP", "RF", "RK", "RT", "LT", "S", "K"].iter().any(|x| n.starts_with(x))
+}
+
+pub(super) fn quitar_componente(netlist: &str, nombre: &str) -> Result<String, String> {
+    let n = nombre.trim().to_uppercase();
+    if n.is_empty() {
+        return Err("falta el nombre del componente".into());
+    }
+    let suya = |primera: &str| {
+        let p = primera.to_uppercase();
+        [n.clone(), format!("R{n}"), format!("V{n}"), format!("B{n}"), format!("L{n}"), format!("K{n}")]
+            .iter()
+            .any(|base| p.strip_prefix(base.as_str()).is_some_and(|resto| ["", "A", "B", "P", "S"].contains(&resto)))
+    };
+    let mut quitadas = 0;
+    let mut lineas: Vec<String> = Vec::new();
+    for l in netlist.lines() {
+        let p: Vec<&str> = l.split_whitespace().collect();
+        let es_suya = match p.as_slice() {
+            ["*", "aguanta", x, ..] | ["*", "pieza", x, ..] => x.eq_ignore_ascii_case(&n),
+            [primera, ..] if !primera.starts_with(['*', '.']) => suya(primera),
+            _ => false,
+        };
+        if es_suya {
+            quitadas += usize::from(!p[0].starts_with('*'));
+        } else {
+            lineas.push(l.to_string());
+        }
+    }
+    if quitadas == 0 {
+        return Err(format!("no encontré {nombre} en el circuito"));
+    }
+    lineas.push(format!("* quitar {n}"));
+    Ok(lineas.join("\n"))
 }
 
 pub(super) fn resolver(netlist: &str, nombre: &str) -> String {
@@ -572,6 +619,10 @@ pub fn usar_herramienta(actual: &mut String, dominio: &mut Option<(String, f64)>
                 },
             )
         }
+        "quitar_componente" => quitar_componente(&*actual, args["componente"].as_str().unwrap_or("")).map(|nueva| {
+            *actual = nueva;
+            "listo".to_string()
+        }),
         "evitar_que_se_queme" => evitar_que_se_queme(
             &*actual,
             &resolver(&*actual, args["cambiar"].as_str().unwrap_or("")),
@@ -697,4 +748,22 @@ pub(super) fn cambiar_dominio(netlist: &str, args: &Value) -> Result<(String, f6
         _ => "el lienzo regresó al dominio del tiempo".to_string(),
     };
     Ok((d.to_string(), f, texto))
+}
+
+#[cfg(test)]
+mod quitar {
+    use crate::circuito::Circuito;
+
+    #[test]
+    fn quitar_un_componente_lo_borra_del_lienzo() {
+        let mut c = Circuito::ejemplo_potenciometro();
+        let pot = c.componentes.iter().find(|k| k.nombre.starts_with("RV")).unwrap().nombre.clone();
+        let nueva = super::quitar_componente(&c.netlist().texto, &pot).unwrap();
+        assert!(!nueva.lines().any(|l| l.starts_with(&pot)), "{nueva}");
+        c.aplicar(&nueva);
+        assert!(c.componentes.iter().all(|k| k.nombre != pot));
+        assert!(!c.netlist().texto.contains(&pot));
+        assert!(super::quitar_componente("R1 a b 1k\nR10 b 0 1k", "R1").unwrap().contains("R10 b 0 1k"));
+        assert!(super::quitar_componente("R1 a b 1k", "R7").is_err());
+    }
 }

@@ -87,6 +87,12 @@ pub struct Lienzo {
     meta: Option<(Vec2, f32)>,
 }
 
+fn suave(ctx: &egui::Context, id: egui::Id, x: f64) -> f64 {
+    let destino = x.max(1e-9).log10() as f32;
+    let visto = ctx.animate_value_with_time(id, destino, 0.3);
+    if visto <= -8.99 { 0.0 } else { 10f64.powf(visto as f64) }
+}
+
 pub struct Electrico<'a> {
     pub cables: &'a [f64],
     pub corrientes: &'a HashMap<String, f64>,
@@ -826,7 +832,8 @@ impl Lienzo {
                 if let Some(v) = self.vistas.get_mut(&id) {
                     v.pulso = ahora;
                 }
-            } else if let (Some(desde), Some(par), Some(m)) = (self.cable_desde.take(), cable_bajo, raton) {
+            } else if let (Some(desde), Some(par), Some(m)) = (self.cable_desde, cable_bajo, raton) {
+                self.cable_desde = None;
                 let punto = circuito.partir_cable(par, self.rejilla(rect, m));
                 circuito.conectar(desde, punto);
                 self.cable_sel = None;
@@ -1000,6 +1007,8 @@ impl Lienzo {
         let mut rutas_senaladas: Vec<([Pos2; 3], f32)> = Vec::new();
         let dt_flechas = (ahora - self.cuadro_anterior).clamp(0.0, 0.1);
         self.cuadro_anterior = ahora;
+        let red_de: HashMap<Extremo, String> = if cable_bajo.is_some() { circuito.netlist().nodos } else { HashMap::new() };
+        let red_bajo = cable_bajo.and_then(|(a, _)| red_de.get(&a).cloned());
         for (i, &(a, b)) in circuito.cables.iter().enumerate() {
             let (Some(ca), Some(cb)) = (circuito.componente(a.id), circuito.componente(b.id))
             else {
@@ -1023,6 +1032,7 @@ impl Lienzo {
             }
             let corriente = e.cables.get(i).copied().unwrap_or(0.0);
             let vivo = corriente.abs() > 1e-6;
+            let corriente = suave(&ctx, ui.id().with(("i_cable", a, b)), corriente.abs());
             let brillo = ctx.animate_bool_with_time(
                 ui.id().with(("cable", a, b)),
                 vivo && dibujado >= largo,
@@ -1049,7 +1059,7 @@ impl Lienzo {
             );
             let encima = ctx.animate_bool_with_time(
                 ui.id().with(("cable_hover", a, b)),
-                cable_bajo == Some((a, b)),
+                cable_bajo == Some((a, b)) || (red_bajo.is_some() && red_de.get(&a) == red_bajo.as_ref()),
                 0.12,
             );
             if elegido > 0.0 {
@@ -1059,6 +1069,9 @@ impl Lienzo {
                     dibujado,
                     Stroke::new(12.0 * z * elegido, PLUMA_AZUL.gamma_multiply(0.18)),
                 );
+            }
+            if encima > 0.0 && red_bajo.is_some() {
+                trazo_parcial(&pintor, &ruta, dibujado, Stroke::new(7.0 * z.max(0.6), PLUMA_ROJA.gamma_multiply(0.22 * encima)));
             }
             trazo_parcial(
                 &pintor,
@@ -1152,12 +1165,21 @@ impl Lienzo {
             let quemado = e.quemados.iter().any(|q| q.eq_ignore_ascii_case(&c.nombre));
             let base = if quemado { ROJO } else { TINTA };
             let color = mezcla(mezcla(base, TINTA_SUAVE, encima * 0.6), AZUL, seleccionado);
-            let corriente = e
-                .corrientes
-                .iter()
-                .find(|(n, _)| n.eq_ignore_ascii_case(&c.nombre))
-                .map(|(_, i)| i.abs())
-                .unwrap_or(0.0);
+            let corriente = suave(
+                &ctx,
+                ui.id().with(("i", c.id)),
+                e.corrientes.iter().find(|(n, _)| n.eq_ignore_ascii_case(&c.nombre)).map(|(_, i)| i.abs()).unwrap_or(0.0),
+            );
+            let valor_visto = match c.tipo {
+                Tipo::Potenciometro => {
+                    let mut partes = c.valor.split_whitespace();
+                    let total = partes.next().unwrap_or("10k");
+                    let giro = partes.next().and_then(|x| x.trim_end_matches('%').parse::<f32>().ok()).unwrap_or(50.0);
+                    let visto = ctx.animate_value_with_time(ui.id().with(("giro", c.id)), giro, 0.25);
+                    format!("{total} {visto:.1}")
+                }
+                _ => c.valor.clone(),
+            };
             let pulso = {
                 let t = ahora - v.pulso;
                 if t < 0.4 {
@@ -1202,7 +1224,7 @@ impl Lienzo {
             let t = ahora - self.cambio_dominio - turno.get(&c.id).copied().unwrap_or(0.0);
             let (vieja, nueva) = (forma(self.dominio_previo, c.tipo), forma(self.dominio, c.tipo));
             let dibujar = |p: &egui::Painter, f: Forma| match f {
-                Forma::Normal => simbolo(p, base_pos, escala, c.tipo, v.angulo, color, corriente, quemado, ahora, abierto, if matches!(c.tipo, Tipo::Led) { &c.opcion } else { &c.valor }),
+                Forma::Normal => simbolo(p, base_pos, escala, c.tipo, v.angulo, color, corriente, quemado, ahora, abierto, if matches!(c.tipo, Tipo::Led) { &c.opcion } else { &valor_visto }),
                 Forma::Caja => impedancia(p, base_pos, escala, v.angulo, color, 1.0),
                 Forma::Fuente => fuente_independiente(p, base_pos, escala, v.angulo, color),
             };

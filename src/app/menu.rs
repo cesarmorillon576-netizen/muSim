@@ -119,18 +119,15 @@ impl App {
                         }
                     });
                     ui.separator();
-                    let texto_vivo = if self.mcp_vivo.is_some() { "Servidor MCP en vivo: copiar configuración" } else { "Iniciar servidor MCP en vivo" };
+                    let texto_vivo = if self.mcp_vivo.is_some() { "Copiar configuración MCP" } else { "Activar servidor MCP" };
                     if ui.button(texto_vivo).on_hover_text("OpenCode u otro cliente usa el circuito que tienes en pantalla").clicked() {
                         ui.close_menu();
                         let ctx = ui.ctx().clone();
                         self.iniciar_mcp_vivo(&ctx);
                     }
-                    if ui.button("Copiar configuración MCP").on_hover_text("Para usar las herramientas de µSim desde Claude Desktop, OpenCode u otro cliente MCP").clicked() {
-                        let programa = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_else(|_| "musim".into());
-                        let config = serde_json::json!({ "mcpServers": { "musim": { "command": programa, "args": ["--mcp"] } } });
-                        ui.ctx().copy_text(serde_json::to_string_pretty(&config).unwrap_or_default());
-                        self.chat.push((false, "📋 Copié la configuración MCP. Pégala en tu cliente".into(), Vec::new()));
+                    if self.mcp_vivo.is_some() && ui.button("Apagar servidor MCP").clicked() {
                         ui.close_menu();
+                        self.apagar_mcp();
                     }
                 });
                 let angosto = ui.available_width() < 560.0;

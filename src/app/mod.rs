@@ -126,6 +126,7 @@ pub struct App {
     clave_analisis: String,
     mu_recibe: (f64, f64),
     mcp_vivo: Option<Receiver<(String, mpsc::Sender<Option<String>>)>>,
+    mcp_apagar: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     aviso_mcp: Option<(String, f64)>,
     fasor_pendiente: bool,
     senal: Option<(bool, String)>,
@@ -144,6 +145,22 @@ struct Hoja {
     futuro: Vec<Circuito>,
     dominio: dominio::Dominio,
     frecuencia: f64,
+    vista: Vista,
+}
+
+#[derive(Clone, Copy)]
+struct Vista {
+    simulando: bool,
+    ver_abajo: bool,
+    abajo: Abajo,
+    osc_tiempo: bool,
+    osc_ventana: bool,
+}
+
+impl Default for Vista {
+    fn default() -> Self {
+        Vista { simulando: false, ver_abajo: true, abajo: Abajo::Valores, osc_tiempo: true, osc_ventana: false }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -263,6 +280,7 @@ impl App {
             clave_analisis: String::new(),
             mu_recibe: (0.0, 0.0),
             mcp_vivo: None,
+            mcp_apagar: None,
             aviso_mcp: None,
             fasor_pendiente: false,
             senal: None,
@@ -399,7 +417,7 @@ impl eframe::App for App {
             }
         }
         self.revisar_ia(ctx);
-        self.atender_mcp();
+        self.atender_mcp(ctx);
         if self.leyendo.is_none() {
             self.capturando = None;
         }
@@ -485,6 +503,19 @@ impl eframe::App for App {
 #[cfg(test)]
 mod pruebas_app {
     use super::*;
+
+    #[test]
+    fn cada_hoja_recuerda_su_osciloscopio_y_su_simulacion() {
+        let mut app = App::nueva();
+        app.simulando = true;
+        app.osc_ventana = true;
+        app.abajo = Abajo::Osciloscopio;
+        app.cambiar_hoja(1);
+        assert!(!app.simulando && !app.osc_ventana, "la hoja nueva empieza limpia");
+        assert!(app.abajo == Abajo::Valores);
+        app.cambiar_hoja(0);
+        assert!(app.simulando && app.osc_ventana && app.abajo == Abajo::Osciloscopio);
+    }
 
     #[test]
     fn deshacer_y_rehacer_recorren_los_cambios() {

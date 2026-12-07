@@ -10,7 +10,7 @@ Recorrido de unos 10 minutos que muestra las cuatro partes de IA: visión con Op
 - [ ] Los dibujos están a la mano: el de compuertas y el del circuito LC. Con pluma, una hoja blanca detrás y el cuaderno sobre la mesa.
 - [ ] La luz no deja la sombra del celular sobre el dibujo. Si hace falta, la linterna del celular.
 - [ ] La ventana se ve completa en el proyector. Con 1024 × 768 todo cabe.
-- [ ] OpenCode tiene la configuración de **Herramientas → Iniciar servidor MCP en vivo** en su `opencode.json`.
+- [ ] OpenCode tiene la configuración de **Herramientas → Activar servidor MCP** en su `opencode.json`.
 
 ## Recorrido
 
@@ -58,7 +58,7 @@ Cargar **Filtro RC pasa bajos**.
 
 ### 8. Otra IA usando las mismas herramientas (1 min)
 
-Con el servidor MCP en vivo, pedirle a OpenCode: *"agrega un LED verde en paralelo a R1 y dime si se quema"*. La pieza aparece en el lienzo con su animación, en un lugar libre afuera del circuito, y en la esquina se ve qué herramienta usó. Si OpenCode escribe una netlist completa con potenciómetro, transistor o compuertas, µSim la acomoda por columnas como un esquemático.
+Con el servidor MCP activo, pedirle a OpenCode: *"agrega un LED verde en paralelo a R1 y dime si se quema"*. La pieza aparece en el lienzo con su animación, en un lugar libre afuera del circuito, y en la esquina sale si fue consulta o edición. Si OpenCode escribe una netlist completa con potenciómetro, transistor o compuertas, µSim la acomoda por columnas como un esquemático.
 
 ### 9. Cierre (30 s)
 
@@ -71,4 +71,4 @@ Pasar a otra hoja (la página da vuelta) y **Reiniciar** (la hoja se arruga y sa
 | Qwen tarda demasiado | Usar la pestaña Rápidas, que da los mismos números al instante |
 | La foto no se lee bien | Cuaderno sobre la mesa, sin sombra del celular y con la hoja completa en la toma. También se puede escribir el circuito en Netlist |
 | No suena la voz | Revisar el botón de bocina del Taller. El texto queda en el chat de todos modos |
-| OpenCode no se conecta | Volver a darle a **Iniciar servidor MCP en vivo** después de abrir µSim |
+| OpenCode no se conecta | Volver a darle a **Activar servidor MCP** después de abrir µSim |

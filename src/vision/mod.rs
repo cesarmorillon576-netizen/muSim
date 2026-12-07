@@ -190,9 +190,7 @@ pub fn circuito_de(datos: &Value) -> Result<Circuito, String> {
             .filter(|(k, _)| *k == n)
             .map(|(_, e)| *e)
             .collect();
-        for par in del_nodo.windows(2) {
-            circuito.conectar(par[0], par[1]);
-        }
+        circuito.unir_cercanas(&del_nodo);
     }
     if let Some(e) = sondas.iter().find_map(|n| patas.iter().find(|(k, _)| k == n).map(|(_, e)| *e)) {
         circuito.sonda = Some(e);

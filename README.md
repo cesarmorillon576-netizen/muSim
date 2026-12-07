@@ -93,6 +93,7 @@ El diseño completo está en [`docs/diseño.md`](docs/diseño.md).
 | `ajustar_valor` | Busca con el simulador el valor para que una medida llegue a un objetivo |
 | `evitar_que_se_queme` | Busca el valor que protege a otro componente |
 | `ajustar_pasa_bajos` y `calcular_rc_pasa_bajos` | Filtro RC a una frecuencia de corte |
+| `quitar_componente` | Quita una pieza y sus cables |
 | `agregar_componente` | Agrega cualquier pieza, desde una resistencia hasta un transformador, en paralelo a otra o entre nodos del mapa, y aparece conectada en el lienzo |
 | `cambiar_dominio` | Pasa el lienzo a tiempo, *s* o fasores. En fasores regresa el voltaje de cada nodo |
 | `comparar_con_snapshot` | Qué valores y piezas cambiaron, cómo cambiaron los voltajes y corrientes, y qué se quema ahora |
@@ -105,12 +106,12 @@ Las mismas herramientas se pueden usar desde otro cliente de IA, como OpenCode o
 
 | Forma | Cómo | Qué ve el cliente |
 |---|---|---|
-| En vivo | **Herramientas → Iniciar servidor MCP en vivo**. Abre `http://127.0.0.1:8770/mcp` y copia la configuración para `opencode.json` | El circuito que está en pantalla. Lo que cambie aparece en el lienzo con su animación |
-| Aparte | **Herramientas → Copiar configuración MCP**, o `musim --mcp` | Un circuito propio. Se pasan circuitos con **Archivo → Abrir circuito** |
+| En vivo | **Herramientas → Activar servidor MCP**. Abre `http://127.0.0.1:8770/mcp`. Ya encendido, **Copiar configuración MCP** la copia para `opencode.json` | El circuito que está en pantalla. Lo que cambie aparece en el lienzo con su animación |
+| Aparte | `musim --mcp`, con un circuito propio | Un circuito propio. Se pasan circuitos con **Archivo → Abrir circuito** |
 
 El servidor en vivo solo escucha en la propia computadora.
 
-Además de las herramientas de Qwen, el servidor tiene `lista_de_circuitos`, `abrir_circuito`, `escribir_netlist`, `ver_circuito` y `guardar_circuito`. En vivo, `comparar_con_snapshot` usa los snapshots de la ventana. Aparte, usa los circuitos guardados.
+Además de las herramientas de Qwen, el servidor tiene `lista_de_circuitos`, `abrir_circuito`, `escribir_netlist`, `ver_circuito`, `tomar_snapshot`, `ver_hojas`, `cambiar_hoja` y `guardar_circuito`. En vivo, `comparar_con_snapshot` usa los snapshots de la ventana. Aparte, usa los circuitos guardados.
 
 ## Estructura
 

@@ -39,6 +39,7 @@ impl App {
                 self.restaurando = true;
                 self.sincronizar();
                 self.restaurando = false;
+                self.poner_vista(hoja.vista);
             }
         }
     }
@@ -68,6 +69,7 @@ impl App {
             futuro: std::mem::take(&mut self.futuro),
             dominio: self.lienzo.dominio,
             frecuencia: self.lienzo.frecuencia,
+            vista: self.vista(),
         };
         self.hojas[self.hoja_actual] = actual;
         while self.hojas.len() <= k {
@@ -83,6 +85,20 @@ impl App {
         self.restaurando = true;
         self.sincronizar();
         self.restaurando = false;
+        self.poner_vista(nueva.vista);
+    }
+
+    fn vista(&self) -> Vista {
+        Vista { simulando: self.simulando, ver_abajo: self.ver_abajo, abajo: self.abajo, osc_tiempo: self.osc_tiempo, osc_ventana: self.osc_ventana }
+    }
+
+    fn poner_vista(&mut self, v: Vista) {
+        self.ver_abajo = v.ver_abajo;
+        self.abajo = v.abajo;
+        self.osc_tiempo = v.osc_tiempo;
+        self.osc_ventana = v.osc_ventana;
+        self.simulando = v.simulando;
+        self.analizar();
     }
 
     pub(super) fn restaurar(&mut self, c: Circuito, texto: &'static str, adelante: bool) {
