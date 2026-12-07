@@ -536,7 +536,11 @@ pub fn ajustar_valor(netlist: &str, nombre: &str, medida: &str, objetivo: f64) -
     let inicial = valor_actual(netlist, nombre).ok_or(sin_valor(netlist, nombre))?;
     let prueba = |v: f64| -> Result<f64, String> { medir(&cambiar_valor(netlist, nombre, &texto_de(netlist, nombre, v))?, medida) };
     prueba(inicial)?;
-    let puntos: Vec<f64> = (0..=48).map(|k| inicial * 10f64.powf(-3.0 + k as f64 / 8.0)).collect();
+    let resistencia = nombre.to_uppercase().starts_with('R');
+    let (bajo, alto) = if resistencia { ((inicial * 1e-3).min(0.1), (inicial * 1e3).max(1e7)) } else { (inicial * 1e-3, inicial * 1e3) };
+    let decadas = (alto / bajo).log10();
+    let n = (decadas * 8.0).ceil() as usize;
+    let puntos: Vec<f64> = (0..=n).map(|k| bajo * 10f64.powf(decadas * k as f64 / n as f64)).collect();
     let mut anterior: Option<(f64, f64)> = None;
     let mut mejor = (inicial, f64::INFINITY);
     let mut tramo = None;
@@ -567,7 +571,7 @@ pub fn ajustar_valor(netlist: &str, nombre: &str, medida: &str, objetivo: f64) -
             let logrado = prueba(mejor.0)?;
             return Err(format!(
                 "ningún valor de {nombre} entre {} y {} logra {medida} = {}. Lo más cerca es {} con {medida} = {}",
-                texto_de(netlist, nombre, puntos[0]), texto_de(netlist, nombre, puntos[48]), formato(objetivo),
+                texto_de(netlist, nombre, puntos[0]), texto_de(netlist, nombre, puntos[n]), formato(objetivo),
                 texto_de(netlist, nombre, mejor.0), formato(logrado)
             ));
         }
@@ -934,6 +938,14 @@ pub(super) fn cambiar_dominio(netlist: &str, args: &Value) -> Result<(String, f6
 #[cfg(test)]
 mod quitar {
     use crate::circuito::Circuito;
+
+    #[test]
+    fn proteger_el_led_aunque_la_resistencia_este_en_un_valor_absurdo() {
+        let led = Circuito::ejemplo_led().netlist().texto;
+        let mal = super::cambiar_valor(&led, "R1", "2.22237").unwrap();
+        let (nueva, texto) = super::evitar_que_se_queme(&mal, "R1", "D1").unwrap();
+        assert!(super::medir(&nueva, "I(D1)").unwrap() < 0.02, "{texto}");
+    }
 
     #[test]
     fn si_qwen_pide_cambiar_el_led_se_usa_su_resistencia() {
