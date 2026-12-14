@@ -2,6 +2,8 @@
 
 Simulador de circuitos con estilo de cuaderno y un asistente de IA que corre en la computadora, sin internet y sin tarjeta gráfica.
 
+![Circuito con potenciómetro y LED simulándose en µSim](docs/capturas/lienzo.png)
+
 Le tomas foto a un circuito dibujado a mano, µSim lo pasa al lienzo, lo simula con ngspice y le puedes pedir cosas en palabras:
 
 - "¿Este LED se quema?"
@@ -157,7 +159,11 @@ python3 -m venv vision/.venv
 vision/.venv/bin/pip install -r vision/requirements.txt
 ```
 
-- Pocket TTS para la voz. Por defecto se busca en `~/Proyectos/qwen-tts/env/bin/pocket-tts`. Otra ruta se indica con `MUSIM_TTS`.
+- [Pocket TTS](https://pypi.org/project/pocket-tts/) para la voz (opcional). µSim lo busca en el PATH, y otra ruta se indica con `MUSIM_TTS`:
+
+```sh
+pipx install pocket-tts
+```
 
 Si Ollama o Pocket TTS no están abiertos, µSim los abre y los cierra al terminar. El modelo se cambia con `MUSIM_MODELO`.
 
@@ -187,3 +193,7 @@ En una laptop con Ryzen 3 3250U (2 núcleos, 4 hilos), 9.6 GiB de RAM y sin GPU:
 - La app ocupa poca memoria y casi nada de CPU cuando está quieta.
 - Una petición a Qwen que usa una o dos herramientas tarda entre uno y tres minutos, porque cada vuelta del modelo corre en el procesador.
 - La conversación se corta si el modelo repite la misma llamada, para no esperar de más.
+
+## Licencia
+
+Código bajo licencia [MIT](LICENSE). La letra Patrick Hand está bajo la [SIL Open Font License](assets/OFL.txt).

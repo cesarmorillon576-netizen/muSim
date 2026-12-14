@@ -21,10 +21,7 @@ impl Drop for Servidor {
 fn programa() -> PathBuf {
     std::env::var_os("MUSIM_TTS")
         .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            PathBuf::from(std::env::var("HOME").unwrap_or_default())
-                .join("Proyectos/qwen-tts/env/bin/pocket-tts")
-        })
+        .unwrap_or_else(|| PathBuf::from("pocket-tts"))
 }
 
 fn url(ruta: &str) -> String {
